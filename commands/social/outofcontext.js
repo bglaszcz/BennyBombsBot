@@ -15,8 +15,8 @@ module.exports = {
 					option
 						.setName('message_link')
 						.setDescription('Discord message link (right-click message > Copy Message Link)')
-						.setRequired(true)
-				)
+						.setRequired(true),
+				),
 		)
 		.addSubcommand(subcommand =>
 			subcommand
@@ -26,8 +26,8 @@ module.exports = {
 					option
 						.setName('user')
 						.setDescription('Filter by a specific user (optional)')
-						.setRequired(false)
-				)
+						.setRequired(false),
+				),
 		)
 		.addSubcommand(subcommand =>
 			subcommand
@@ -37,13 +37,13 @@ module.exports = {
 					option
 						.setName('user')
 						.setDescription('Whose quotes to list')
-						.setRequired(true)
-				)
+						.setRequired(true),
+				),
 		)
 		.addSubcommand(subcommand =>
 			subcommand
 				.setName('leaderboard')
-				.setDescription('See who\'s been quoted the most')
+				.setDescription('See who\'s been quoted the most'),
 		)
 		.addSubcommand(subcommand =>
 			subcommand
@@ -53,8 +53,8 @@ module.exports = {
 					option
 						.setName('id')
 						.setDescription('The quote ID to delete')
-						.setRequired(true)
-				)
+						.setRequired(true),
+				),
 		),
 
 	async execute(interaction) {
@@ -126,13 +126,14 @@ module.exports = {
 					.setDescription(`"${quote.quote}"`)
 					.addFields(
 						{ name: 'Said by', value: `<@${quote.quotedUserId}>`, inline: true },
-						{ name: 'Quote ID', value: `#${quote.id}`, inline: true }
+						{ name: 'Quote ID', value: `#${quote.id}`, inline: true },
 					)
 					.setFooter({ text: `Added by ${quote.addedByUsername}` })
 					.setTimestamp(quote.createdAt);
 
 				await interaction.reply({ embeds: [embed] });
-			} catch (error) {
+			}
+			catch (error) {
 				console.error('Error fetching random quote:', error);
 				await interaction.reply({
 					content: 'Failed to fetch a quote. The database is judging you. 👀',
@@ -179,7 +180,8 @@ module.exports = {
 					.setFooter({ text: `Showing ${quotes.length} of ${totalCount} total quotes` });
 
 				await interaction.reply({ embeds: [embed] });
-			} catch (error) {
+			}
+			catch (error) {
 				console.error('Error listing quotes:', error);
 				await interaction.reply({
 					content: 'Failed to list quotes. Try again when Mercury is out of retrograde. 🌙',
@@ -229,7 +231,8 @@ module.exports = {
 					.setTimestamp();
 
 				await interaction.reply({ embeds: [embed] });
-			} catch (error) {
+			}
+			catch (error) {
 				console.error('Error fetching leaderboard:', error);
 				await interaction.reply({
 					content: 'Leaderboard machine broke. 🔧',
@@ -269,7 +272,8 @@ module.exports = {
 				await interaction.reply({
 					content: `Quote #${quoteId} has been yeeted into the void. 🕳️`,
 				});
-			} catch (error) {
+			}
+			catch (error) {
 				console.error('Error deleting quote:', error);
 				await interaction.reply({
 					content: 'Failed to delete. The quote has become too powerful. 💀',

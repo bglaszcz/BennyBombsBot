@@ -7,7 +7,7 @@ A Discord bot built with discord.js v14 for server games, memes, AI chat, Wordle
 - **Games** - Good Morning Crypto (GMC) daily game, Lucas excuses with XP betting, slot machine, Boot Jaf tracking
 - **AI Integration** - Google Gemini-powered chat responses, AI image generation, conversation summaries
 - **Wordle & MapTap Tracking** - Automatic score detection, stats, leaderboards, head-to-heads, and weekly champions
-- **Social** - Goutcord Awards (nominations + poll voting), out-of-context quotes, starboard, XP/leveling, yearly Wrapped
+- **Social** - Goutcord Awards (nominations + poll voting), out-of-context quotes, XP/leveling, yearly Wrapped
 - **Finance** - Stock quotes via Yahoo Finance
 - **Fun** - Meme/inside-joke commands, GIF lookups, image responses
 - **Utility** - Message pruning, date countdowns, server/user info
@@ -138,7 +138,7 @@ BennyBombsBot/
    ```
 
    Channel/role IDs, schedule hours and tunables live in `config/settings.js`.
-   Optional features (Morning Gazette, starboard, champion roles) stay off until
+   Optional features (Morning Gazette, champion roles) stay off until
    their IDs are filled in there.
 
 4. **Deploy slash commands:**

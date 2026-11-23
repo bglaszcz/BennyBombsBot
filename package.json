@@ -9,7 +9,8 @@
     "deploy:global": "node deploy-commands.js --global",
     "deploy:delete": "node deploy-commands.js --delete",
     "db:sync": "node scripts/db-sync.js",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "memory:seed": "node scripts/seed-user-memories.js"
   },
   "author": "",
   "license": "ISC",

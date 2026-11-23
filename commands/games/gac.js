@@ -3,8 +3,6 @@ const { UniqueConstraintError } = require('sequelize');
 const { GACMessage } = require('../../models');
 const { generateText } = require('../../services/gemini');
 const { settleBets, classifyExcuse } = require('../../services/gacBets');
-const { announce } = require('../../services/bets');
-const { channels } = require('../../config/settings');
 const { dayKey } = require('../../utils/dayKey');
 const { peekRiggedExcuse, consumeRiggedExcuse } = require('../../services/shop');
 const { getNickname } = require('../../utils/getNickname');
@@ -160,7 +158,8 @@ module.exports = {
       // Always classified (not just when people bet) — the history prices future odds
       const category = await classifyExcuse(excuse);
       await GACMessage.update({ category }, { where: { date: todayString } });
-      betResults = await settleBets(todayString, category, rigged?.buyerId);
+      // Also posts the excuse and payouts in the bet's thread
+      betResults = await settleBets(interaction.client, todayString, category, rigged?.buyerId ?? null, excuse);
     }
 
     const mayFourthHeader = isMayFourth
@@ -175,9 +174,5 @@ module.exports = {
       (isTestMode ? '\n\n*⚠️ Test mode - not saved to database*' : '');
 
     await interaction.editReply(replyContent);
-    // Payouts also go in the bets log
-    if (betResults && channels.bets && channels.bets !== interaction.channelId) {
-      await announce(interaction.client, channels.bets, `🙄 **Today's GAC excuse:** ${excuse}\n\n${betResults}`);
-    }
   },
 };

@@ -1,5 +1,6 @@
 const { SlashCommandBuilder } = require('discord.js');
-const Emojis = require('../../utils/emojis.js'); // Import the array of emojis
+// Import the array of emojis
+const Emojis = require('../../utils/emojis.js');
 
 const { UniqueConstraintError } = require('sequelize');
 const { GMCMessage } = require('../../models');
@@ -118,7 +119,8 @@ function getNthWeekdayOfMonth(year, month, weekday, nth) {
  * @returns {object|null} - Matching special date config or null
  */
 function getSpecialDate(today) {
-  const month = today.getMonth() + 1; // Convert to 1-indexed
+  // Convert to 1-indexed
+  const month = today.getMonth() + 1;
   const day = today.getDate();
   const year = today.getFullYear();
 
@@ -164,17 +166,21 @@ module.exports = {
         const existingCreatedAt = existingGMCMessage.createdAt.toLocaleString();
         const replyContent = `The crew has already been wished good morning today at ${existingCreatedAt}.`;
         await interaction.reply(replyContent);
-      } else {
+      }
+      else {
         let selectedEmojis;
         // Someone may have bought today's emojis in the shop — that beats holidays too
         const sponsor = await getGmcSponsor(today);
 
         if (sponsor) {
           selectedEmojis = [...sponsor.emojis];
-        } else if (specialDate?.emojis) {
+        }
+        else if (specialDate?.emojis) {
           selectedEmojis = [...specialDate.emojis];
-        } else {
-          const emojis = Emojis; // Use the imported array of emojis
+        }
+        else {
+          // Use the imported array of emojis
+          const emojis = Emojis;
           const rando = Math.floor(Math.random() * 4) + 3;
 
           const emojiIndices = new Set();
@@ -194,7 +200,8 @@ module.exports = {
             username: interaction.user.username,
             emojis: selectedEmojis.join(''),
           });
-        } catch (error) {
+        }
+        catch (error) {
           if (!(error instanceof UniqueConstraintError)) throw error;
           return interaction.reply('Too slow! Someone just beat you to wishing the crew good morning. 🏃');
         }
@@ -215,16 +222,21 @@ module.exports = {
         // Add prefix/suffix text if configured for special date
         const prefix = specialDate?.prefixText || '';
         const suffix = specialDate?.suffixText || '';
-        const sponsorCredit = sponsor
-          ? `
--# 🛒 Today's emojis sponsored by ${getNickname(sponsor.buyerId, 'a mystery donor')}`
-          : '';
-        const replyContent = prefix + gmcCore + suffix + sponsorCredit;
+        const replyContent = prefix + gmcCore + suffix;
 
         // Send the reply back to the interaction
         await interaction.reply(replyContent);
+
+        // The sponsor credit goes in its own message: any text alongside the
+        // emojis stops Discord from rendering them jumbo-sized
+        if (sponsor) {
+          await interaction.followUp(
+            `-# 🛒 Today's emojis sponsored by ${getNickname(sponsor.buyerId, 'a mystery donor')}`,
+          ).catch(console.error);
+        }
       }
-    } catch (error) {
+    }
+    catch (error) {
       console.error(error);
       await interaction.reply('An error occurred while processing the command.');
     }

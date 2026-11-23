@@ -73,7 +73,7 @@ async function addNomination(message, awardType, nominator) {
     return { embed };
 }
 
-/** Ephemeral award picker for a specific message (used by the context menu and starboard button) */
+/** Ephemeral award picker for a specific message (used by the nominate context menu) */
 function awardPickerPayload(channelId, messageId) {
     const select = new StringSelectMenuBuilder()
         .setCustomId(`nominate-award:${channelId}:${messageId}`)

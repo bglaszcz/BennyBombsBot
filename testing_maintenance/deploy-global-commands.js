@@ -14,10 +14,10 @@ function getCommandFiles(dir) {
     console.log(`Scanning directory: ${dir}`);
     const dirents = fs.readdirSync(dir, { withFileTypes: true });
     const files = dirents.filter(dirent => dirent.isFile() && dirent.name.endsWith('.js')).map(dirent => path.join(dir, dirent.name));
-    
+
     console.log(`Found ${files.length} JS files in ${dir}:`);
     files.forEach(file => console.log(`  - ${file}`));
-    
+
     const dirs = dirents.filter(dirent => dirent.isDirectory()).map(dirent => path.join(dir, dirent.name));
 
     for (const subdir of dirs) {
@@ -36,15 +36,17 @@ for (const filePath of commandFiles) {
     try {
         const command = require(filePath);
         console.log(`  Command loaded. Has data: ${!!command.data}, Has execute: ${!!command.execute}`);
-        
+
         if ('data' in command && 'execute' in command) {
             const commandData = command.data.toJSON();
             console.log(`  Adding command: ${commandData.name}`);
             commands.push(commandData);
-        } else {
+        }
+        else {
             console.log(`[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`);
         }
-    } catch (error) {
+    }
+    catch (error) {
         console.error(`  Error loading command from ${filePath}:`, error);
     }
 }
@@ -66,7 +68,8 @@ const rest = new REST().setToken(token);
 
         console.log(`\nSuccessfully reloaded ${data.length} application (/) commands:`);
         console.log(data.map(cmd => cmd.name).join(', '));
-    } catch (error) {
+    }
+    catch (error) {
         console.error('\nError deploying commands:', error);
     }
 })();

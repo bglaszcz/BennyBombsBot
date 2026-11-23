@@ -19,7 +19,7 @@ function getCommandFiles(dir) {
     const files = dirents
         .filter(dirent => dirent.isFile() && dirent.name.endsWith('.js'))
         .map(dirent => path.join(dir, dirent.name));
-    
+
     const dirs = dirents
         .filter(dirent => dirent.isDirectory())
         .map(dirent => path.join(dir, dirent.name));
@@ -41,10 +41,12 @@ for (const filePath of commandFiles) {
         if ('data' in command && 'execute' in command) {
             commands.push(command.data.toJSON());
             console.log(`   ✅ Loaded: ${command.data.name}`);
-        } else {
+        }
+        else {
             console.log(`   ⚠️  Skipped: ${path.basename(filePath)} (missing data or execute)`);
         }
-    } catch (error) {
+    }
+    catch (error) {
         console.log(`   ❌ Error loading ${path.basename(filePath)}:`, error.message);
     }
 }
@@ -58,12 +60,12 @@ const rest = new REST().setToken(token);
         // Delete commands if requested
         if (deleteAll) {
             console.log('🗑️  Deleting all commands...');
-            
+
             if (guildId) {
                 await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body: [] });
                 console.log('   ✅ Deleted all guild commands');
             }
-            
+
             await rest.put(Routes.applicationCommands(clientId), { body: [] });
             console.log('   ✅ Deleted all global commands\n');
         }
@@ -99,7 +101,8 @@ const rest = new REST().setToken(token);
             console.log('\n💡 For testing new commands, use --guild for instant updates!\n');
         }
 
-    } catch (error) {
+    }
+    catch (error) {
         console.error('❌ Deployment error:', error);
     }
 })();

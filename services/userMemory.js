@@ -299,6 +299,22 @@ function updateLastSeen(userId, username) {
   saveMemories();
 }
 
+/**
+ * Make sure a user has an entry, filling in a missing username/nickname
+ * without touching anything already set. Doesn't count as them being seen.
+ * @returns {'added' | 'filled' | null} What changed
+ */
+function ensureUser(userId, username, nickname) {
+  const existing = memories[userId];
+  if (existing?.username && existing?.nickname) return null;
+
+  const memory = getUserMemory(userId);
+  memory.username ||= username;
+  memory.nickname ||= nickname;
+  saveMemories();
+  return existing ? 'filled' : 'added';
+}
+
 function setNickname(userId, nickname) {
   const memory = getUserMemory(userId);
   memory.nickname = nickname;
@@ -713,6 +729,7 @@ module.exports = {
   getAllUserIds,
   reloadMemories,
   updateLastSeen,
+  ensureUser,
   addFact,
   addPreference,
   addInsideJoke,

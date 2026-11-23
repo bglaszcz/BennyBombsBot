@@ -14,11 +14,13 @@ module.exports = (sequelize, DataTypes) => {
             allowNull: false,
         },
         puzzleDate: {
-            type: DataTypes.DATEONLY, // Calendar day of the puzzle (e.g. "July 20")
+            // Calendar day of the puzzle (e.g. "July 20")
+            type: DataTypes.DATEONLY,
             allowNull: false,
         },
         roundScores: {
-            type: DataTypes.JSON, // e.g. [81, 90, 87, 70, 5]
+            // e.g. [81, 90, 87, 70, 5]
+            type: DataTypes.JSON,
             allowNull: false,
             defaultValue: [],
         },
@@ -39,7 +41,8 @@ module.exports = (sequelize, DataTypes) => {
         indexes: [
             {
                 unique: true,
-                fields: ['userId', 'puzzleDate'], // One score per user per puzzle
+                // One score per user per puzzle
+                fields: ['userId', 'puzzleDate'],
             },
             {
                 fields: ['puzzleDate'],

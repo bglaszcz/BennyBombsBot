@@ -65,7 +65,8 @@ module.exports = {
         }).join(' | ');
 
         const embed = new EmbedBuilder()
-            .setColor(0x538D4E) // Wordle green
+            // Wordle green
+            .setColor(0x538D4E)
             .setTitle(`📊 Wordle Stats: ${displayName}`)
             .setDescription(`**${PERIOD_LABELS[period]}**`)
             .addFields(
@@ -81,6 +82,6 @@ module.exports = {
             .setTimestamp();
 
         const response = await interaction.reply({ embeds: [embed], withResponse: true });
-        setTimeout(() => response.resource.message.delete().catch(() => {}), 5 * 60 * 1000);
+        setTimeout(() => response.resource.message.delete().catch(() => null), 5 * 60 * 1000);
     },
 };

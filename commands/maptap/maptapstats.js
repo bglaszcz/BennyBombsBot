@@ -53,7 +53,8 @@ module.exports = {
                 const values = scores.map(s => s.roundScores?.[i]).filter(v => typeof v === 'number');
                 if (values.length > 0) {
                     roundAverages.push((values.reduce((a, b) => a + b, 0) / values.length).toFixed(1));
-                } else {
+                }
+                else {
                     roundAverages.push('N/A');
                 }
             }
@@ -102,7 +103,8 @@ module.exports = {
 
             await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
 
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Error fetching MapTap stats:', error);
             await interaction.reply({
                 content: 'An error occurred while fetching MapTap stats.',

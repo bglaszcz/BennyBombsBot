@@ -2,7 +2,7 @@
 // bot.js auto-loads every .js file under /commands; the folder name ("economy")
 // is the /help category. After adding this file run: npm run deploy
 
-const { SlashCommandBuilder, MessageFlags } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
 const { economy } = require('../../config/settings');
 const { adjustCoins, formatCoins, withTransaction, InsufficientFundsError } = require('../../services/economy');
 const { Trial } = require('../../models');
@@ -132,7 +132,7 @@ module.exports = {
 				});
 			}
 			console.error('Failed to award bucks:', error);
-			return interaction.editReply('Something went wrong saving that award. No bucks were moved.');
+			return interaction.reply({ content: 'Something went wrong saving that award. No bucks were moved.', ...ephemeral });
 		}
 
 		const tier = tierFor(bucks);
@@ -154,7 +154,7 @@ module.exports = {
 				: '*(no text)*';
 			embed.addFields({
 				name: '📌 For this message',
-				value: `> ${excerpt.replace(/\n/g, '\n> ')}\n[Jump to message](${linkedMessage.url})`,
+				value: `> ${text.replace(/\n/g, '\n> ')}\n[Jump to message](${linkedMessage.url})`,
 			});
 		}
 		else if (description) {
@@ -167,7 +167,7 @@ module.exports = {
 		);
 
 		// Mention in content so the recipient actually gets pinged (embeds don't)
-		return interaction.editReply({
+		return interaction.reply({
 			content: `${tier.emoji} ${target}, you've been awarded!`,
 			embeds: [embed],
 			allowedMentions: { users: [target.id] },

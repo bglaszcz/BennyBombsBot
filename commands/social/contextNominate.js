@@ -2,6 +2,7 @@ const { ContextMenuCommandBuilder, ApplicationCommandType } = require('discord.j
 const { awardPickerPayload } = require('../../services/nominations');
 
 module.exports = {
+	description: 'Nominate a message for a server award',
 	data: new ContextMenuCommandBuilder()
 		.setName('Nominate for Award')
 		.setType(ApplicationCommandType.Message),

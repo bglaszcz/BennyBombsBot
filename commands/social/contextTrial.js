@@ -3,6 +3,7 @@ const { startTrial, handleTrialFiling, handleTrialVote } = require('../../servic
 
 module.exports = {
 	cooldown: 60,
+	description: 'Sue the author for Bomb Bucks over that message; a jury votes, and the plaintiff pays a court fee up front',
 	data: new ContextMenuCommandBuilder()
 		.setName('Sue in Small Claims')
 		.setType(ApplicationCommandType.Message),

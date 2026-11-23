@@ -89,11 +89,14 @@ module.exports = {
 
             if (metric === 'avg') {
                 leaderboard.sort((a, b) => parseFloat(b.avgScore) - parseFloat(a.avgScore));
-            } else if (metric === 'best') {
+            }
+            else if (metric === 'best') {
                 leaderboard.sort((a, b) => b.bestScore - a.bestScore);
-            } else if (metric === 'total') {
+            }
+            else if (metric === 'total') {
                 leaderboard.sort((a, b) => b.totalScore - a.totalScore);
-            } else if (metric === 'games') {
+            }
+            else if (metric === 'games') {
                 leaderboard.sort((a, b) => b.totalGames - a.totalGames);
             }
 
@@ -122,7 +125,8 @@ module.exports = {
 
             await interaction.reply({ embeds: [embed] });
 
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Error fetching MapTap leaderboard:', error);
             await interaction.reply({
                 content: 'An error occurred while fetching the leaderboard.',

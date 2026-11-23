@@ -10,28 +10,42 @@ const { guildId } = require('../config.json');
 module.exports = {
     guildId,
 
+    // Discord user ID of the bot owner: the only one who can make final bet rulings,
+    // cancel anyone's bet, or override a call
+    ownerId: '204351379861536770',
+
     channels: {
+        // Main chat: kept for conversation, so lookup commands answer privately here (see mainChat below)
+        mainChat: '771095355077033996',
         wordle: '930279618437586974',
         maptap: '1528771977995620574',
         // Daily "Morning Gazette" recap post
         gazette: null,
-        // Hall of fame for heavily-reacted messages
-        starboard: null,
         // Where every bet, new market and payout gets logged. Bets can still be placed from
         // any channel; the bettor gets a private confirmation with a link here.
         // Null = post in whatever channel the bet was made (the old behaviour).
         bets: '1565039865924685885',
     },
 
+    mainChat: {
+        // Used in main chat, these only show to whoever ran them ("Only you can see this").
+        // Anywhere else they post normally, so people can still show off in other channels.
+        privateCommands: [
+            'wallet', 'shop', 'leaderboard', 'levelup-message',
+            'wordlestats', 'wordleleaderboard', 'wordlevs',
+            'maptapstats', 'maptapleaderboard', 'maptapvs',
+            'gmcstats', 'bootjafboard', 'jafchart',
+            'stonk', 'day', 'server', 'user', 'ping',
+        ],
+        // React with this on any bot message to delete it. Works for whoever triggered the
+        // message, or anyone with Manage Messages.
+        dismissEmoji: '🗑️',
+    },
+
     roles: {
         // Weekly champion roles — the bot needs Manage Roles and must sit above these roles
         wordleChampion: null,
         maptapChampion: null,
-    },
-
-    starboard: {
-        threshold: 4,
-        emojis: ['💀', '😂', '🤣'],
     },
 
     schedule: {
@@ -87,20 +101,38 @@ module.exports = {
         disputeWindowHours: 12,
         // Custom bets: the creator is pinged to settle when the settle time hits, then again this often
         settleReminderEveryHours: 24,
+        // ...but never between these hours (server-local, 24h) — reminders wait until morning
+        quietHours: { start: 22, end: 9 },
         // ...and if it's still unsettled this long after the settle time, everyone is refunded
         customSettleGraceHours: 7 * 24,
         // How far ahead a custom bet's settle time can be
         maxSettleDays: 60,
+        // Custom bets: the most a winner can win per coin they bet. 1 = even money, so 5 against
+        // 500 only puts 5 of the 500 at risk. Raise it (e.g. 2 or 3) to reward backing the underdog.
+        poolMaxPayout: 1,
     },
 
+    // Priced against earnings: a regular earns ~20-35 a day (top chatters ~65), and after the
+    // first month the median regular held ~900. Cheapest item ≈ a week of chatting, the rig ≈ a
+    // regular's whole balance. Re-check balances if earning rates change.
     shop: {
         prices: {
-            gmcEmojis: 150,
-            botNickname: 300,
-            rigExcuse: 500,
+            gmcEmojis: 250,
+            botNickname: 600,
+            rigExcuse: 1000,
+            renameFriend: 600,
+            plantMemory: 500,
+            roast: 150,
         },
         botNicknameHours: 24,
+        renameFriendHours: 24,
+        // The victim pays this many times the rename price to get their name back early
+        nameBackMultiplier: 2,
+        plantMemoryDays: 7,
     },
+
+    // What the bot calls itself when nobody has bought it a nickname
+    botName: { short: 'B3', full: 'BennyBombsBot' },
 
     // Small Claims Court (right-click a message → Apps → Sue in Small Claims)
     trial: {

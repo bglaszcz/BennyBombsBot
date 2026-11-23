@@ -63,6 +63,6 @@ module.exports = {
             content: `ryn submitted a bill for ${billHours} hours and was denied. ${username} has tried to submit ${attempts} bills for him. (${rando})`,
             withResponse: true,
         });
-        setTimeout(() => response.resource.message.delete().catch(() => {}), DENIAL_DELETE_MS);
+        setTimeout(() => response.resource.message.delete().catch(() => null), DENIAL_DELETE_MS);
     },
 };

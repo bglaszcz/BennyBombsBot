@@ -1,4 +1,5 @@
 const { Events, Collection, MessageFlags } = require('discord.js');
+const { channels, mainChat } = require('../config/settings');
 
 // commandName -> (userId -> last used timestamp)
 const cooldowns = new Collection();
@@ -21,6 +22,24 @@ function getCooldownRemaining(command, userId) {
 
 	timestamps.set(userId, now);
 	return 0;
+}
+
+/**
+ * Keep main chat for conversation: commands listed in mainChat.privateCommands answer only
+ * to whoever ran them there. Wraps reply/deferReply/followUp so commands don't need to know.
+ * Messages a command sends straight to a channel aren't affected.
+ */
+function makePrivateInMainChat(interaction) {
+	if (interaction.channelId !== channels.mainChat) return;
+	if (!mainChat.privateCommands.includes(interaction.commandName)) return;
+
+	for (const method of ['reply', 'deferReply', 'followUp']) {
+		const original = interaction[method].bind(interaction);
+		interaction[method] = (options = {}) => {
+			const payload = typeof options === 'string' ? { content: options } : options;
+			return original({ ...payload, flags: [payload.flags ?? 0, MessageFlags.Ephemeral] });
+		};
+	}
 }
 
 async function replyWithError(interaction) {
@@ -59,6 +78,18 @@ module.exports = {
 			return;
 		}
 
+		// Commands can export `autocomplete(interaction)` for options marked setAutocomplete(true)
+		if (interaction.isAutocomplete()) {
+			const command = interaction.client.commands.get(interaction.commandName);
+			try {
+				await command?.autocomplete?.(interaction);
+			}
+			catch (error) {
+				console.error(`Error autocompleting ${interaction.commandName}:`, error);
+			}
+			return;
+		}
+
 		if (!interaction.isChatInputCommand() && !interaction.isContextMenuCommand()) return;
 
 		const command = interaction.client.commands.get(interaction.commandName);
@@ -76,6 +107,8 @@ module.exports = {
 			});
 			return;
 		}
+
+		makePrivateInMainChat(interaction);
 
 		try {
 			await command.execute(interaction);

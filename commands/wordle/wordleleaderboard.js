@@ -96,11 +96,14 @@ module.exports = {
                     if (b.avgScore === null) return -1;
                     return parseFloat(a.avgScore) - parseFloat(b.avgScore);
                 });
-            } else if (sortBy === 'games') {
+            }
+            else if (sortBy === 'games') {
                 leaderboard.sort((a, b) => b.totalGames - a.totalGames);
-            } else if (sortBy === 'winrate') {
+            }
+            else if (sortBy === 'winrate') {
                 leaderboard.sort((a, b) => parseFloat(b.winRate) - parseFloat(a.winRate));
-            } else if (sortBy === 'wins') {
+            }
+            else if (sortBy === 'wins') {
                 leaderboard.sort((a, b) => b.wins - a.wins);
             }
 
@@ -126,7 +129,8 @@ module.exports = {
             };
 
             const embed = new EmbedBuilder()
-                .setColor(0x538D4E) // Wordle green
+                // Wordle green
+                .setColor(0x538D4E)
                 .setTitle('🏆 Wordle Leaderboard')
                 .setDescription(`**${PERIOD_LABELS[period]}** • Sorted by: ${sortLabels[sortBy]}\n*Minimum ${minGames} games required (30% of ${daysInPeriod} days)*`)
                 .addFields({ name: 'Rankings', value: leaderboardText || 'No data available' })
@@ -135,7 +139,8 @@ module.exports = {
 
             await interaction.reply({ embeds: [embed] });
 
-        } catch (error) {
+        }
+        catch (error) {
             console.error('Error fetching Wordle leaderboard:', error);
             await interaction.reply({
                 content: 'An error occurred while fetching the leaderboard.',

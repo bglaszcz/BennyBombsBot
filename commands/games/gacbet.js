@@ -1,7 +1,7 @@
 const { SlashCommandBuilder, MessageFlags } = require('discord.js');
-const { GACMessage, Bet } = require('../../models');
+const { GACMessage } = require('../../models');
 const { CATEGORIES, CATEGORY_CHOICES, openGacMarket } = require('../../services/gacBets');
-const { placeBet, betsChannelFor, postBetRecord } = require('../../services/bets');
+const { placeBet, betsChannelFor, logBet } = require('../../services/bets');
 const { formatCoins } = require('../../services/economy');
 const { betting } = require('../../config/settings');
 const { dayKey } = require('../../utils/dayKey');
@@ -31,21 +31,20 @@ module.exports = {
 			return interaction.reply({ content: 'Too late — Lucas already made his excuse today. Bets are closed. 🔒', flags: MessageFlags.Ephemeral });
 		}
 
+		// Posting the card and its thread can outlast Discord's 3-second reply window
+		await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 		const market = await openGacMarket(date, betsChannelFor(interaction.channelId));
 		const result = await placeBet(market, interaction.user, category, wager);
-		if (result.error) {
-			return interaction.reply({ content: result.error, flags: MessageFlags.Ephemeral });
-		}
+		if (result.error) return interaction.editReply(result.error);
 
-		const totalBets = await Bet.count({ where: { marketId: market.id } });
+		// The odds board and everyone's bets are on the card; the thread gets a line per bet
 		const multiplier = market.options.find(o => o.value === category).multiplier;
-		// Category labels start with their emoji, which keeps the odds board short
-		const oddsBoard = market.options.map(o => `${o.label.split(' ')[0]} ${o.multiplier}:1`).join(' · ');
+		const post = await logBet(interaction.client, market, interaction.user,
+			`🎲 ${interaction.user} ${result.changed ? 'changed their bet to' : 'bet'} ${formatCoins(wager)} on **${CATEGORIES[category]}** (pays ${multiplier}:1)`);
 
-		await postBetRecord(interaction, {
-			content: `🎲 ${interaction.user} ${result.changed ? 'changed their bet to' : 'bet'} ${formatCoins(wager)} that Lucas's excuse involves **${CATEGORIES[category]}** (pays ${multiplier}:1).\n` +
-			`-# Today's odds: ${oddsBoard}\n` +
-			`-# ${totalBets} bet${totalBets !== 1 ? 's' : ''} on the table — settled when someone runs /gac • Balance: ${formatCoins(result.balance)}`,
-		});
+		return interaction.editReply(
+			`🎲 You ${result.changed ? 'changed your bet to' : 'put'} ${formatCoins(wager)} on **${CATEGORIES[category]}** (pays ${multiplier}:1)${post ? ` — ${post.url}` : ''}\n` +
+			`-# Settles when someone runs /gac • Balance: ${formatCoins(result.balance)}`,
+		);
 	},
 };
