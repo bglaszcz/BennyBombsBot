@@ -11,6 +11,7 @@ const userMemory = require('./userMemory');
 const settings = require('../config/settings');
 const { dayKey } = require('../utils/dayKey');
 const { getNickname } = require('../utils/getNickname');
+const { setAlias, clearAlias, getAlias } = require('../utils/nameAliases');
 
 const { prices, botNicknameHours, renameFriendHours, nameBackMultiplier, plantMemoryDays } = settings.shop;
 const HOUR_MS = 60 * 60 * 1000;
@@ -141,7 +142,14 @@ function buyRiggedExcuse(discordUser, theme) {
 //
 // The bot can't watch nickname changes (no GuildMembers intent), so the recurring job
 // puts the bought name back if the victim changes it, and restores their old one at expiry.
+//
+// Discord never lets a bot change the server owner's nickname, so renaming the owner
+// is an "alias" rename instead: their Discord name stays, but the bot calls them by
+// the bought name everywhere (getNickname, chat prompts) until it runs out.
 // ---------------------------------------------------------------------------
+
+/** @param {import('discord.js').GuildMember} member */
+const isAliasOnly = member => member.id === member.guild.ownerId;
 
 /**
  * Why the bot can't rename this person, or null if it can.
@@ -150,23 +158,48 @@ function buyRiggedExcuse(discordUser, theme) {
 function renameBlocker(member, buyerId) {
     if (member.user.bot) return 'Bots are off limits. Rename me with `/buy nickname` instead. 🤖';
     if (member.id === buyerId) return 'Renaming yourself is free — just do it in Discord. 🙄';
-    if (member.id === member.guild.ownerId) return 'Discord won\'t let me rename the server owner. Tragic. 👑';
+    if (isAliasOnly(member)) return null;
     if (!member.manageable) return 'Their role is above mine, so I can\'t touch their nickname. 🛡️';
     return null;
 }
 
-/** @param {import('discord.js').GuildMember} member */
-function buyRename(discordUser, member, nickname) {
+/**
+ * @param {import('discord.js').GuildMember} member
+ * @returns {Promise<({ balance: number } | { error: string, balance?: number }) & { alias?: boolean }>}
+ */
+async function buyRename(discordUser, member, nickname) {
     const expiresAt = Date.now() + renameFriendHours * HOUR_MS;
+
+    if (isAliasOnly(member)) {
+        const value = { nickname, previous: null, buyerId: discordUser.id, expiresAt, alias: true };
+        const result = await purchase(discordUser, 'rename', renameKey(member.id), value);
+        // Only after the charge commits, so a failed purchase never leaves an alias behind
+        if (!result.error) setAlias(member.id, { alias: nickname, buyerId: discordUser.id, expiresAt });
+        return { ...result, alias: true };
+    }
+
     // A member with no nickname shows their display name, so null restores exactly that
     const value = { nickname, previous: member.nickname ?? null, buyerId: discordUser.id, expiresAt };
     return purchase(discordUser, 'rename', renameKey(member.id), value,
         () => member.setNickname(nickname, `Renamed by ${discordUser.username} in the shop`));
 }
 
-/** @returns {Promise<{ nickname: string, previous: string|null, buyerId: string, expiresAt: number } | null>} */
+/** @returns {Promise<{ nickname: string, previous: string|null, buyerId: string, expiresAt: number, alias?: boolean } | null>} */
 async function getRename(userId) {
     return (await BotState.findByPk(renameKey(userId)))?.value ?? null;
+}
+
+/** Prompt lines telling the bot to use someone's bought alias, or '' */
+function describeAlias(userId) {
+    const entry = getAlias(userId);
+    if (!entry) return '';
+    const buyer = getNickname(entry.buyerId, 'someone');
+    const hoursLeft = Math.max(1, Math.round((entry.expiresAt - Date.now()) / HOUR_MS));
+    return `
+Name you MUST call this person right now: "${entry.alias}".
+${buyer} paid Bomb Bucks in the shop to rename them (about ${hoursLeft}h left). Discord won't let bots change the server owner's real nickname,
+so you're enforcing it yourself: call them "${entry.alias}" every time, and enjoy it. If they object, they can pay to end it with /buy name-back.
+`;
 }
 
 /**
@@ -176,14 +209,16 @@ async function getRename(userId) {
  */
 async function buyNameBack(member) {
     try {
-        return await sequelize.transaction(async transaction => {
+        const result = await sequelize.transaction(async transaction => {
             const row = await BotState.findByPk(renameKey(member.id), { transaction, lock: transaction.LOCK.UPDATE });
             if (!row) return { error: 'none' };
             const balance = await adjustCoins(member.user, -ITEMS['name-back'].price, transaction);
             await row.destroy({ transaction });
-            await member.setNickname(row.value.previous, 'Bought their name back in the shop');
+            if (!row.value.alias) await member.setNickname(row.value.previous, 'Bought their name back in the shop');
             return { balance, rename: row.value };
         });
+        if (result.rename?.alias) clearAlias(member.id);
+        return result;
     }
     catch (error) {
         if (error instanceof InsufficientFundsError) return { error: 'funds', balance: error.balance };
@@ -194,10 +229,27 @@ async function buyNameBack(member) {
 /** Recurring job: keep bought names on, and give people their old name back when time's up */
 async function enforceRenames(client) {
     const rows = await BotState.findAll({ where: { key: { [Op.startsWith]: RENAME_PREFIX } } });
-    if (rows.length === 0) return;
+
+    // Alias renames (the server owner) live in memory only, so this also rebuilds them after a restart
+    const nicknameRows = [];
+    for (const row of rows) {
+        const userId = row.key.slice(RENAME_PREFIX.length);
+        const { nickname, buyerId, expiresAt, alias } = row.value;
+        if (!alias) {
+            nicknameRows.push(row);
+        }
+        else if (expiresAt <= Date.now()) {
+            clearAlias(userId);
+            await row.destroy();
+        }
+        else {
+            setAlias(userId, { alias: nickname, buyerId, expiresAt });
+        }
+    }
+    if (nicknameRows.length === 0) return;
     const guild = await client.guilds.fetch(settings.guildId);
 
-    for (const row of rows) {
+    for (const row of nicknameRows) {
         const userId = row.key.slice(RENAME_PREFIX.length);
         const { nickname, previous, expiresAt } = row.value;
         const member = await guild.members.fetch(userId).catch(() => null);
@@ -385,6 +437,7 @@ module.exports = {
     renameBlocker,
     buyRename,
     getRename,
+    describeAlias,
     buyNameBack,
     buyPlantedMemory,
     getPlantedMemory,

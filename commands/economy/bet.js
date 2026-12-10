@@ -177,8 +177,9 @@ async function settleMarket(interaction) {
 }
 
 /**
- * Scrap a bet and refund everyone. The creator can cancel their own bet until someone
- * else has money on it; after that (or for automatic markets) it takes an admin.
+ * Scrap a bet and refund everyone. The creator can cancel their own bet any time before it's
+ * settled, matching /bet settle's "call it off" (a refund costs nobody anything). Automatic
+ * markets have no creator, so only the bot owner can cancel those.
  */
 async function cancelMarket(interaction) {
 	const market = await BetMarket.findByPk(interaction.options.getInteger('market'));
@@ -187,14 +188,8 @@ async function cancelMarket(interaction) {
 		return interaction.reply({ content: 'That one\'s already been settled.', ...ephemeral });
 	}
 
-	if (!isAdmin(interaction)) {
-		if (market.creatorId !== interaction.user.id) {
-			return interaction.reply({ content: 'Only whoever opened the bet (or the owner) can cancel it. 🙅', ...ephemeral });
-		}
-		const others = await Bet.count({ where: { marketId: market.id, userId: { [Op.ne]: interaction.user.id } } });
-		if (others > 0) {
-			return interaction.reply({ content: 'Other people already have money on this one, so only the owner can cancel it. 🧑‍⚖️', ...ephemeral });
-		}
+	if (!isAdmin(interaction) && market.creatorId !== interaction.user.id) {
+		return interaction.reply({ content: 'Only whoever opened the bet (or the bot owner) can cancel it. 🙅', ...ephemeral });
 	}
 
 	await interaction.deferReply(ephemeral);

@@ -7,14 +7,15 @@
  */
 
 const userMemory = require('../services/userMemory');
+const { getAlias } = require('./nameAliases');
 
 /**
  * @param {string} userId - Discord user ID
  * @param {string} username - Fallback if no nickname is stored
- * @returns {string}
+ * @returns {string} A shop-bought alias if one is active, else the stored nickname
  */
 function getNickname(userId, username) {
-  return userMemory.peekMemory(userId)?.nickname || username;
+  return getAlias(userId)?.alias || userMemory.peekMemory(userId)?.nickname || username;
 }
 
 /**

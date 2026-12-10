@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { generateJson } = require('./gemini');
 const { memory: memorySettings } = require('../config/settings');
+const { getAlias } = require('../utils/nameAliases');
 
 // Env override lets test scripts point at a copy instead of the live file
 const MEMORY_FILE = process.env.USER_MEMORY_FILE || path.join(__dirname, '..', 'userMemories.json');
@@ -588,7 +589,7 @@ function formatMemoryForPrompt(userId) {
   const now = Date.now();
   const items = listItems(memory);
 
-  let context = `User: ${memory.nickname || memory.username}\n`;
+  let context = `User: ${getAlias(userId)?.alias || memory.nickname || memory.username}\n`;
 
   if (items.length === 0) {
     context += '(Nothing remembered about them yet.)\n';

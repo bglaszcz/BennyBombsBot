@@ -1,7 +1,8 @@
 const { Events } = require('discord.js');
 const { generateText, SafetyBlockError } = require('../services/gemini');
 const userMemory = require('../services/userMemory');
-const { getBotIdentity, describeBotIdentity, getPlantedMemory, describePlantedMemory } = require('../services/shop');
+const { getBotIdentity, describeBotIdentity, getPlantedMemory, describePlantedMemory, describeAlias } = require('../services/shop');
+const { getNickname } = require('../utils/getNickname');
 const { formatKnowledgeForPrompt } = require('../services/botKnowledge');
 
 // Configuration constants
@@ -104,8 +105,8 @@ module.exports = {
         userMemory.cleanOldMemories(userId);
       }
 
-      // Get the user's nickname for consistent usage
-      const userNickname = memory.nickname || message.author.username;
+      // Get the user's nickname for consistent usage (a shop alias wins while it lasts)
+      const userNickname = getNickname(userId, message.author.username);
 
       const conversation = getConversation(message.channel.id);
 
@@ -118,6 +119,7 @@ module.exports = {
       const context = conversation.getContext();
       // Plus anything someone paid to plant about them in the shop
       const memoryContext = userMemory.formatMemoryForPrompt(userId) +
+        describeAlias(userId) +
         describePlantedMemory(await getPlantedMemory(userId), userNickname);
       const identity = await getBotIdentity(message.guild);
 

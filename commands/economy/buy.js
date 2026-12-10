@@ -55,6 +55,16 @@ async function buyRenameItem(interaction) {
 	const failure = failureMessage('rename', result);
 	if (failure) return interaction.editReply(failure);
 
+	if (result.alias) {
+		await postToMainChat(interaction, {
+			content: `👑 ${interaction.user} paid ${formatCoins(ITEMS.rename.price)} to rename **${before}** → **${nickname}** for ${shop.renameFriendHours} hours.\n` +
+				`-# Discord protects the server owner's nickname, so I'm enforcing this one myself: ${member} is **${nickname}** to me now. ` +
+				`End it early with \`/buy name-back\` for ${formatCoins(ITEMS['name-back'].price)}.`,
+			allowedMentions: { users: [member.id] },
+		});
+		return interaction.editReply(`👑 Done. Discord won't let me touch the owner's real nickname, so I'll call them **${nickname}** everywhere for the next ${shop.renameFriendHours} hours.\n-# Balance: ${formatCoins(result.balance)}`);
+	}
+
 	await postToMainChat(interaction, {
 		content: `🏷️ ${interaction.user} paid ${formatCoins(ITEMS.rename.price)} to rename **${before}** → ${member} for ${shop.renameFriendHours} hours.\n` +
 			`-# Changing it back won't stick. ${member}, you can end it early with \`/buy name-back\` for ${formatCoins(ITEMS['name-back'].price)}.`,
@@ -75,7 +85,7 @@ async function buyNameBackItem(interaction) {
 	}
 
 	await postToMainChat(interaction, {
-		content: `🔙 ${interaction.user} paid ${formatCoins(ITEMS['name-back'].price)} to stop being **${rename.nickname}**. <@${rename.buyerId}>'s joke is over.`,
+		content: `🔙 ${interaction.user} paid ${formatCoins(ITEMS['name-back'].price)} to stop being **${rename.nickname}**${rename.alias ? ' to me' : ''}. <@${rename.buyerId}>'s joke is over.`,
 		allowedMentions: { parse: [] },
 	});
 	return interaction.editReply(`🔙 You're you again.\n-# Balance: ${formatCoins(result.balance)}`);
