@@ -46,7 +46,7 @@ async function addQuote(message, addedBy) {
 
 /** Delete a bot reply after the standard self-destruct delay */
 function selfDestruct(reply) {
-    setTimeout(() => reply.delete().catch(() => {}), SELF_DESTRUCT_MS);
+    setTimeout(() => reply.delete().catch(() => null), SELF_DESTRUCT_MS);
 }
 
 module.exports = { addQuote, selfDestruct };

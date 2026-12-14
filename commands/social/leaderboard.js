@@ -28,7 +28,8 @@ module.exports = {
       };
 
       await interaction.reply({ embeds: [leaderboardEmbed] });
-    } catch (error) {
+    }
+    catch (error) {
       console.error('Error generating leaderboard:', error);
       await interaction.reply('An error occurred while generating the leaderboard.');
     }

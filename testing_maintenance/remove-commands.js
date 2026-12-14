@@ -7,10 +7,12 @@ const rest = new REST({ version: '10' }).setToken(token);
     try {
         await rest.put(
             Routes.applicationCommands(clientId),
-            { body: [] } // Empty array to delete all global commands
+            // Empty array to delete all global commands
+            { body: [] },
         );
         console.log('Successfully cleared all global commands');
-    } catch (error) {
+    }
+    catch (error) {
         console.error('Error clearing global commands:', error);
     }
 })();

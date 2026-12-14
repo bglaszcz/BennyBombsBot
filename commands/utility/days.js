@@ -12,7 +12,7 @@ module.exports = {
     try {
       const futureDateString = interaction.options.getString('day');
       const futureDate = new Date(futureDateString);
-      
+
       if (isNaN(futureDate)) {
         interaction.reply(`Invalid date format. Please provide a valid date in YYYY-MM-DD format.`);
         return;
@@ -32,7 +32,8 @@ module.exports = {
       const dateFormat = localFutureDate.toLocaleString('en-us', options);
 
       interaction.reply(`${diffDays} days until ${dateFormat}`);
-    } catch (error) {
+    }
+    catch (error) {
       console.error(error);
       interaction.reply(`An error occurred while processing the command.`);
     }

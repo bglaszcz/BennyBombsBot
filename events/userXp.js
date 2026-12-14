@@ -88,7 +88,8 @@ module.exports = {
       await user.save();
       // Atomic increment so this can't overwrite a bet or purchase happening at the same moment
       await user.increment('coins', { by: earnedCoins });
-    } catch (error) {
+    }
+    catch (error) {
       console.error('Error processing message:', error);
     }
   },

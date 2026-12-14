@@ -84,6 +84,11 @@ module.exports = (sequelize, DataTypes) => {
             type: DataTypes.STRING,
             allowNull: true,
         },
+        // Custom markets: the current "settle up" / "agree or dispute" ping, deleted once it's handled
+        pingMessageId: {
+            type: DataTypes.STRING,
+            allowNull: true,
+        },
     }, {
         indexes: [
             { fields: ['status'] },

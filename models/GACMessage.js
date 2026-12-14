@@ -8,7 +8,8 @@ module.exports = (sequelize, DataTypes) => {
     date: {
       type: DataTypes.STRING,
       allowNull: false,
-      unique: true, // Ensures only one GAC message per day
+      // Ensures only one GAC message per day
+      unique: true,
     },
     // Nullable: rows from before userId was tracked may lack it
     userId: {
@@ -24,7 +25,8 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: false,
     },
     excuse: {
-      type: DataTypes.TEXT, // Using TEXT for longer excuse content
+      // Using TEXT for longer excuse content
+      type: DataTypes.TEXT,
       allowNull: false,
     },
     // Betting category (services/gacBets CATEGORIES), classified when the excuse is posted

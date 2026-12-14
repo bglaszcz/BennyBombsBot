@@ -9,7 +9,7 @@ module.exports = {
 		.setDescription(`See what your ${economy.name} can buy`),
 
 	async execute(interaction) {
-		const [availability, balance] = await Promise.all([getAvailability(), getBalance(interaction.user.id)]);
+		const [availability, balance] = await Promise.all([getAvailability(interaction.user.id), getBalance(interaction.user.id)]);
 
 		const embed = new EmbedBuilder()
 			.setColor(0xE67E22)

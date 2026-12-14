@@ -10,14 +10,14 @@ module.exports = {
       option
         .setName('user')
         .setDescription('The user to check (defaults to yourself)')
-        .setRequired(false)
+        .setRequired(false),
     )
     .addIntegerOption(option =>
       option
         .setName('level')
         .setDescription('Specific level to view (defaults to most recent)')
         .setRequired(false)
-        .setMinValue(2)
+        .setMinValue(2),
     ),
   async execute(interaction) {
     try {
@@ -40,7 +40,8 @@ module.exports = {
       if (!levelUpRecord) {
         if (specificLevel) {
           await interaction.reply(`${displayName} doesn't have a recorded level-up message for level ${specificLevel}.`);
-        } else {
+        }
+        else {
           await interaction.reply(`${displayName} hasn't leveled up yet, or no messages were captured.`);
         }
         return;
@@ -95,7 +96,8 @@ module.exports = {
       }
 
       await interaction.reply({ embeds: [embed] });
-    } catch (error) {
+    }
+    catch (error) {
       console.error('Error fetching level-up message:', error);
       await interaction.reply('An error occurred while fetching the level-up message.');
     }

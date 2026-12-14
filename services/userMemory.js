@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { generateJson } = require('./gemini');
 const { memory: memorySettings } = require('../config/settings');
+const { getAlias } = require('../utils/nameAliases');
 
 // Env override lets test scripts point at a copy instead of the live file
 const MEMORY_FILE = process.env.USER_MEMORY_FILE || path.join(__dirname, '..', 'userMemories.json');
@@ -299,6 +300,22 @@ function updateLastSeen(userId, username) {
   saveMemories();
 }
 
+/**
+ * Make sure a user has an entry, filling in a missing username/nickname
+ * without touching anything already set. Doesn't count as them being seen.
+ * @returns {'added' | 'filled' | null} What changed
+ */
+function ensureUser(userId, username, nickname) {
+  const existing = memories[userId];
+  if (existing?.username && existing?.nickname) return null;
+
+  const memory = getUserMemory(userId);
+  memory.username ||= username;
+  memory.nickname ||= nickname;
+  saveMemories();
+  return existing ? 'filled' : 'added';
+}
+
 function setNickname(userId, nickname) {
   const memory = getUserMemory(userId);
   memory.nickname = nickname;
@@ -572,7 +589,7 @@ function formatMemoryForPrompt(userId) {
   const now = Date.now();
   const items = listItems(memory);
 
-  let context = `User: ${memory.nickname || memory.username}\n`;
+  let context = `User: ${getAlias(userId)?.alias || memory.nickname || memory.username}\n`;
 
   if (items.length === 0) {
     context += '(Nothing remembered about them yet.)\n';
@@ -713,6 +730,7 @@ module.exports = {
   getAllUserIds,
   reloadMemories,
   updateLastSeen,
+  ensureUser,
   addFact,
   addPreference,
   addInsideJoke,

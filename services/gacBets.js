@@ -9,7 +9,7 @@
 const { Op } = require('sequelize');
 const { BetMarket, GACMessage } = require('../models');
 const { generateText } = require('./gemini');
-const { findOrCreateMarket, resolveMarket, endOfToday, oddsFor } = require('./bets');
+const { findOrCreateMarket, settleMarketNow, endOfToday, oddsFor } = require('./bets');
 const { betting } = require('../config/settings');
 
 const CATEGORIES = {
@@ -84,18 +84,19 @@ async function openGacMarket(date, channelId) {
 }
 
 /**
- * Settle the day's bets.
+ * Settle the day's bets: pays out, updates the bet card, and posts the excuse and payouts in its thread.
  * @param {string} date - GAC day key
  * @param {string} category - The excuse's category (from classifyExcuse)
  * @param {string|null} riggerId - Whoever bought the rigged theme; their own bet is refunded
+ * @param {string} excuse - Today's excuse, for the thread
  * @returns {Promise<string|null>} Results text for the /gac reply, or null if nobody bet
  */
-async function settleBets(date, category, riggerId = null) {
+async function settleBets(client, date, category, riggerId, excuse) {
     const market = await BetMarket.findOne({ where: { key: marketKey(date), status: 'open' } });
     if (!market) return null;
 
     const refundNotes = new Map(riggerId ? [[riggerId, 'no betting on your own rigged excuse 🕵️']] : []);
-    const result = await resolveMarket(market.id, category, refundNotes);
+    const result = await settleMarketNow(client, market, category, `🙄 **Today's excuse:** ${excuse}`, refundNotes);
     return result?.text ?? null;
 }
 

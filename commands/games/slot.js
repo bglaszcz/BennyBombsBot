@@ -36,7 +36,7 @@ module.exports = {
       const channel = interaction.channel;
       inactivityTimer = setTimeout(() => {
         resetSlots();
-        channel.send('🎰 All slots have been cleared due to inactivity.').catch(() => {});
+        channel.send('🎰 All slots have been cleared due to inactivity.').catch(() => null);
       }, INACTIVITY_MS);
 
       return interaction.reply(`Current slots: (${slotDisplay()})`);

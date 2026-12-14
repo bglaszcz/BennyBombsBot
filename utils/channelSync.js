@@ -62,7 +62,7 @@ async function syncChannelScores({ interaction, channel, limit, label, parse, ke
 
     // React using the message objects we already fetched — no second fetch per message
     for (const row of newRows) {
-        await messagesByKey.get(keyOf(row)).react(reaction).catch(() => {});
+        await messagesByKey.get(keyOf(row)).react(reaction).catch(() => null);
     }
 
     await interaction.editReply(

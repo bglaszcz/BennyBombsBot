@@ -15,7 +15,7 @@ const force = process.argv.includes('--force') || process.argv.includes('-f');
             {
                 username: 'bennybombs',
                 prompt: 'hello',
-                type: 'image'
+                type: 'image',
             },
             // Add more initial data entries as needed
         ];
@@ -27,7 +27,8 @@ const force = process.argv.includes('--force') || process.argv.includes('-f');
 
         // Close the database connection
         sequelize.close();
-    } catch (error) {
+    }
+    catch (error) {
         console.error('Error syncing and initializing database:', error);
     }
 })();

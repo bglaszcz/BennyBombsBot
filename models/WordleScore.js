@@ -18,7 +18,8 @@ module.exports = (sequelize, DataTypes) => {
             allowNull: false,
         },
         score: {
-            type: DataTypes.INTEGER, // 1-6 for successful, 7 for X/failed
+            // 1-6 for successful, 7 for X/failed
+            type: DataTypes.INTEGER,
             allowNull: false,
         },
         hardMode: {
@@ -38,7 +39,8 @@ module.exports = (sequelize, DataTypes) => {
         indexes: [
             {
                 unique: true,
-                fields: ['userId', 'wordleNumber'], // One score per user per Wordle
+                // One score per user per Wordle
+                fields: ['userId', 'wordleNumber'],
             },
             {
                 fields: ['wordleNumber'],

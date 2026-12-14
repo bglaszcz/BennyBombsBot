@@ -2,6 +2,7 @@ const { ContextMenuCommandBuilder, ApplicationCommandType, MessageFlags } = requ
 const { addQuote, selfDestruct } = require('../../services/outOfContext');
 
 module.exports = {
+	description: 'Save a funny message to the out-of-context quote collection',
 	data: new ContextMenuCommandBuilder()
 		.setName('Add to Out of Context')
 		.setType(ApplicationCommandType.Message),

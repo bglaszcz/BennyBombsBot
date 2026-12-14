@@ -21,8 +21,8 @@ module.exports = {
           option
             .setName('user')
             .setDescription('User to check memories for (leave blank for yourself)')
-            .setRequired(false)
-        )
+            .setRequired(false),
+        ),
     )
     .addSubcommand(sub =>
       sub
@@ -35,26 +35,26 @@ module.exports = {
             .setRequired(true)
             .addChoices(
               { name: 'Fact', value: 'fact' },
-              { name: 'Preference', value: 'preference' }
-            )
+              { name: 'Preference', value: 'preference' },
+            ),
         )
         .addStringOption(option =>
           option
             .setName('item')
             .setDescription('The exact fact text or preference category name (leave blank to pick from a list)')
-            .setRequired(false)
+            .setRequired(false),
         )
         .addUserOption(option =>
           option
             .setName('user')
             .setDescription('(Admin) Remove a memory for another user')
-            .setRequired(false)
-        )
+            .setRequired(false),
+        ),
     )
     .addSubcommand(sub =>
       sub
         .setName('reload')
-        .setDescription('(Admin) Force a reload from disk (hand edits are normally picked up within seconds)')
+        .setDescription('(Admin) Force a reload from disk (hand edits are normally picked up within seconds)'),
     ),
 
   async execute(interaction) {
@@ -72,14 +72,14 @@ module.exports = {
       embed.addFields({
         name: '📊 Stats',
         value: `Messages: ${summary.messageCount}\nDays known: ${summary.daysSinceFirstSeen}\nRoast Score: ${summary.roastScore > 0 ? '+' : ''}${summary.roastScore}`,
-        inline: false
+        inline: false,
       });
 
       if (summary.facts.length > 0) {
         embed.addFields({
           name: '📝 Things I Remember',
           value: summary.facts.map(f => `• ${f}`).join('\n'),
-          inline: false
+          inline: false,
         });
       }
 
@@ -90,7 +90,7 @@ module.exports = {
         embed.addFields({
           name: '❤️ Preferences',
           value: prefText,
-          inline: false
+          inline: false,
         });
       }
 
@@ -98,7 +98,7 @@ module.exports = {
         embed.addFields({
           name: '😂 Inside Jokes',
           value: summary.insideJokes.join(', '),
-          inline: false
+          inline: false,
         });
       }
 
@@ -106,7 +106,7 @@ module.exports = {
         embed.addFields({
           name: '🎯 Achievements',
           value: summary.achievements.map(a => `🏆 ${a.name}`).join('\n'),
-          inline: false
+          inline: false,
         });
       }
 
@@ -116,7 +116,8 @@ module.exports = {
 
       await interaction.reply({ embeds: [embed] });
 
-    } else if (sub === 'forget') {
+    }
+    else if (sub === 'forget') {
       const type = interaction.options.getString('type');
       const item = interaction.options.getString('item');
       const targetUser = interaction.options.getUser('user');
@@ -138,16 +139,18 @@ module.exports = {
         let removed;
         if (type === 'fact') {
           removed = userMemory.removeFact(userId, item);
-        } else {
+        }
+        else {
           removed = userMemory.removePreference(userId, item);
         }
 
         if (removed) {
           await interaction.reply({ content: `Got it — I've removed that ${type} from ${targetLabel} memory: **${item}**`, flags: MessageFlags.Ephemeral });
-        } else {
+        }
+        else {
           await interaction.reply({
             content: `I couldn't find a ${type} matching **"${item}"** in ${targetLabel} memory. Use \`/memory view\` to see the exact text/category names.`,
-            flags: MessageFlags.Ephemeral
+            flags: MessageFlags.Ephemeral,
           });
         }
         return;
@@ -159,7 +162,7 @@ module.exports = {
         ? memory.facts.map((f, i) => ({ key: String(i), text: typeof f === 'string' ? f : f.text }))
         : Object.entries(memory.preferences).map(([category, pref]) => ({
             key: category,
-            text: `${category}: ${typeof pref === 'string' ? pref : pref.value}`
+            text: `${category}: ${typeof pref === 'string' ? pref : pref.value}`,
           }));
 
       if (options.length === 0) {
@@ -174,7 +177,7 @@ module.exports = {
         .setMaxValues(options.length)
         .addOptions(options.map(opt => ({
           label: opt.text.length > 100 ? `${opt.text.slice(0, 97)}...` : opt.text,
-          value: opt.key
+          value: opt.key,
         })));
 
       const row = new ActionRowBuilder().addComponents(selectMenu);
@@ -182,7 +185,7 @@ module.exports = {
       await interaction.reply({
         content: `Select the ${type}(s) to forget from ${targetLabel} memory:`,
         components: [row],
-        flags: MessageFlags.Ephemeral
+        flags: MessageFlags.Ephemeral,
       });
 
       const message = await interaction.fetchReply();
@@ -190,7 +193,7 @@ module.exports = {
         componentType: ComponentType.StringSelect,
         filter: i => i.user.id === interaction.user.id,
         time: 60_000,
-        max: 1
+        max: 1,
       });
 
       collector.on('collect', async i => {
@@ -208,17 +211,18 @@ module.exports = {
           content: removedLabels.length > 0
             ? `Got it — removed ${removedLabels.length} ${type}(s) from ${targetLabel} memory:\n${removedLabels.map(l => `• ${l}`).join('\n')}`
             : `Couldn't remove the selected ${type}(s) — they may have already been removed.`,
-          components: []
+          components: [],
         });
       });
 
       collector.on('end', collected => {
         if (collected.size === 0) {
-          interaction.editReply({ content: 'Selection timed out.', components: [] }).catch(() => {});
+          interaction.editReply({ content: 'Selection timed out.', components: [] }).catch(() => null);
         }
       });
 
-    } else if (sub === 'reload') {
+    }
+    else if (sub === 'reload') {
       const isAdmin = interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
       if (!isAdmin) {
         await interaction.reply({ content: 'You need the **Manage Server** permission to reload memories.', flags: MessageFlags.Ephemeral });

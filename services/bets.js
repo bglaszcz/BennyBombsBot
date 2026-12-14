@@ -6,19 +6,20 @@
  * Payout modes:
  * - fixed: each option carries a net multiplier priced from history (GAC categories,
  *          over/unders, deth toots) — see oddsFor()
- * - pool:  winners split the losers' stakes pro rata (custom yes/no bets)
+ * - pool:  winners split the losers' stakes pro rata, capped so nobody wins more than
+ *          poolMaxPayout × their wager; unmatched money goes back (custom yes/no bets) — see poolPayout()
  *
  * Lock order is always market row → user rows, so bets and settlements can't deadlock.
  */
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('discord.js');
+const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ThreadAutoArchiveDuration } = require('discord.js');
 const { Op, UniqueConstraintError } = require('sequelize');
 const { Bet, BetMarket, WordleScore, MapTapScore, DethTootLog, sequelize } = require('../models');
 const { adjustCoins, formatCoins, InsufficientFundsError } = require('./economy');
 const { localDateKey } = require('./scheduler');
-const { betting, channels, guildId } = require('../config/settings');
+const { betting, channels } = require('../config/settings');
 const { getWordleNumber } = require('../utils/wordle');
 const { getNickname } = require('../utils/getNickname');
-const { fetchMessage } = require('../utils/messages');
+const { fetchMessage, truncate } = require('../utils/messages');
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -70,6 +71,8 @@ async function findOrCreateMarket(key, defaults) {
  */
 async function placeBet(market, discordUser, choice, wager) {
     if (!market.options.some(o => o.value === choice)) return { error: "That's not one of the options. 🤨" };
+    // You control your own score and your own toots
+    if (market.subjectUserId === discordUser.id) return { error: 'No betting on yourself — that\'s match fixing. 🚔' };
     if (wager < betting.minWager || wager > betting.maxWager) {
         return { error: `Wagers must be between ${formatCoins(betting.minWager)} and ${formatCoins(betting.maxWager)}.` };
     }
@@ -102,6 +105,42 @@ async function placeBet(market, discordUser, choice, wager) {
 }
 
 /**
+ * Split a whole number of coins in proportion to weights, so the parts add up exactly
+ * (largest remainder: everyone gets their floor, leftovers go to the biggest fractions).
+ * @returns {number[]}
+ */
+function apportion(total, weights) {
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const exact = weights.map(w => w / sum * total);
+    const parts = exact.map(Math.floor);
+    let left = total - parts.reduce((a, b) => a + b, 0);
+    const byRemainder = exact.map((x, i) => [x - parts[i], i]).sort((a, b) => b[0] - a[0]);
+    for (const [, i] of byRemainder) {
+        if (left-- <= 0) break;
+        parts[i] += 1;
+    }
+    return parts;
+}
+
+/**
+ * How much changes hands in a pool: what the losers put in, but never more than
+ * poolMaxPayout × what the winners risked. Below that cap the winners split the
+ * whole losing side; above it, the losers' extra is unmatched and comes back to them.
+ * With a cap of 1 that's even money — 5 against 500 swaps 5 coins and refunds 495.
+ */
+function poolPayout(winningStake, losingStake) {
+    return Math.min(losingStake, Math.floor(winningStake * betting.poolMaxPayout));
+}
+
+/** The pool rule in a line, for the bet card */
+function poolRuleText() {
+    const cap = betting.poolMaxPayout;
+    return cap === 1
+        ? 'Even money: win as much as you bet. Money the other side can\'t cover is refunded.'
+        : `Winners split the other side's pot, up to ${cap}× their bet. Anything left over is refunded.`;
+}
+
+/**
  * Net result per bet, or all zeros when a pool has nobody on one side.
  * @returns {{ nets: Map<number, number>, refunded: boolean }}
  */
@@ -109,18 +148,19 @@ function computeNets(market, bets, outcome) {
     const nets = new Map();
 
     if (market.payoutMode === 'pool') {
-        const pot = bets.reduce((sum, b) => sum + b.wager, 0);
-        const winningStake = bets.filter(b => b.choice === outcome).reduce((sum, b) => sum + b.wager, 0);
+        const winners = bets.filter(b => b.choice === outcome);
+        const losers = bets.filter(b => b.choice !== outcome);
+        const winningStake = winners.reduce((sum, b) => sum + b.wager, 0);
+        const losingStake = losers.reduce((sum, b) => sum + b.wager, 0);
         // Nobody to win from (or nobody won): give everyone their stake back
-        if (winningStake === 0 || winningStake === pot) {
+        if (winningStake === 0 || losingStake === 0) {
             for (const bet of bets) nets.set(bet.id, 0);
             return { nets, refunded: true };
         }
-        for (const bet of bets) {
-            nets.set(bet.id, bet.choice === outcome
-                ? Math.floor(bet.wager / winningStake * (pot - winningStake))
-                : -bet.wager);
-        }
+        // Winners split the payout by stake, and losers cover it by stake, so it adds up exactly
+        const payout = poolPayout(winningStake, losingStake);
+        apportion(payout, winners.map(b => b.wager)).forEach((won, i) => nets.set(winners[i].id, won));
+        apportion(payout, losers.map(b => b.wager)).forEach((lost, i) => nets.set(losers[i].id, -lost));
         return { nets, refunded: false };
     }
 
@@ -129,6 +169,12 @@ function computeNets(market, bets, outcome) {
         nets.set(bet.id, bet.choice === outcome ? Math.floor(bet.wager * multiplier) : -bet.wager);
     }
     return { nets, refunded: false };
+}
+
+/** " (450 unmatched, refunded)" for a loser who only lost part of their stake */
+function unmatchedNote(wager, net) {
+    const back = wager + net;
+    return net < 0 && back > 0 ? ` (${back.toLocaleString('en-US')} unmatched, refunded)` : '';
 }
 
 function summarize(market, bets, nets, outcome, refunded, refundNotes) {
@@ -142,9 +188,8 @@ function summarize(market, bets, nets, outcome, refunded, refundNotes) {
         const net = nets.get(bet.id);
         if (refundNotes.has(bet.userId)) return `↩️ <@${bet.userId}> refunded ${formatCoins(bet.wager)} — ${refundNotes.get(bet.userId)}`;
         if (refunded) return `↩️ <@${bet.userId}> refunded ${formatCoins(bet.wager)}`;
-        return net >= 0
-            ? `✅ <@${bet.userId}> +${formatCoins(net)}`
-            : `❌ <@${bet.userId}> -${formatCoins(-net)}`;
+        if (net >= 0) return `✅ <@${bet.userId}> +${formatCoins(net)}`;
+        return `❌ <@${bet.userId}> -${formatCoins(-net)}${unmatchedNote(bet.wager, net)}`;
     });
     const note = refunded ? '\n-# Nobody on the other side, so everyone got their stake back.' : '';
     return `🎲 **${market.question}** → **${optionLabel(market, outcome)}**\n${lines.join('\n')}${note}`;
@@ -170,8 +215,9 @@ async function resolveMarket(marketId, outcome, refundNotes = new Map()) {
 
         for (const bet of bets) {
             const net = nets.get(bet.id);
-            // Stake was taken up front: winners and refunds get it back, losers get nothing
-            const credit = net >= 0 ? bet.wager + net : 0;
+            // Stake was taken up front: winners and refunds get it back plus winnings; losers get
+            // back whatever of it wasn't matched (nothing, at fixed odds)
+            const credit = bet.wager + net;
             if (credit > 0) await adjustCoins({ id: bet.userId, username: bet.username }, credit, transaction);
             await bet.update({ resolved: true, payout: net }, { transaction });
         }
@@ -181,43 +227,9 @@ async function resolveMarket(marketId, outcome, refundNotes = new Map()) {
     });
 }
 
-async function announce(client, channelId, text) {
-    if (!text || !channelId) return;
-    try {
-        const channel = await client.channels.fetch(channelId);
-        await channel.send({ content: text, allowedMentions: { parse: [] } });
-    }
-    catch (error) {
-        console.error('Could not announce bet results:', error.message);
-    }
-}
-
-/** Where a market's posts and results go: the bets channel if one is set, else where it was opened */
+/** Where a market's card goes: the bets channel if one is set, else where it was opened */
 function betsChannelFor(channelId) {
     return channels.bets ?? channelId;
-}
-
-/**
- * Log a bet (or market, or result) in the bets channel and confirm privately to whoever
- * made it. In the bets channel itself, or with none configured, it's a normal public reply.
- * @returns {Promise<import('discord.js').Message|null>} The public post
- */
-async function postBetRecord(interaction, payload) {
-    const target = channels.bets;
-    if (target && target !== interaction.channelId) {
-        try {
-            const channel = await interaction.client.channels.fetch(target);
-            // Quiet by default; a payload can opt in to pinging specific people
-            const message = await channel.send({ allowedMentions: { parse: [] }, ...payload });
-            await interaction.reply({ content: `🎲 Done! Logged in ${message.url}`, flags: MessageFlags.Ephemeral });
-            return message;
-        }
-        catch (error) {
-            console.error('Could not post to the bets channel, replying here instead:', error.message);
-        }
-    }
-    const response = await interaction.reply({ ...payload, withResponse: true });
-    return response.resource?.message ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,8 +320,7 @@ async function openScoreMarket(type, player, channelId) {
 async function settleScoreMarket(client, type, userId, puzzleKey, score) {
     const market = await BetMarket.findOne({ where: { key: `${type}:${puzzleKey}:${userId}`, status: 'open' } });
     if (!market) return;
-    const result = await resolveMarket(market.id, score < market.line ? 'under' : 'over');
-    await announce(client, market.channelId, result?.text);
+    await settleMarketNow(client, market, score < market.line ? 'under' : 'over', `📬 <@${userId}> posted their score: **${type === 'wordle' && score > 6 ? 'X' : score}** (line ${market.line}).`);
 }
 
 // ---------------------------------------------------------------------------
@@ -359,20 +370,17 @@ async function settleDethTootMarket(client, userId) {
         where: { type: 'dethtoot', subjectUserId: userId, status: 'open', closesAt: { [Op.gt]: new Date() } },
     });
     if (!market) return;
-    const result = await resolveMarket(market.id, 'yes');
-    await announce(client, market.channelId, result?.text);
+    await settleMarketNow(client, market, 'yes', '💨 They tooted.');
 }
 
 // ---------------------------------------------------------------------------
 // Custom yes/no markets
 //
-// Settling works by proposal: anyone involved (the creator or a bettor) calls the
-// result, which pays out after a dispute window unless someone involved disputes it.
-// If everyone involved agrees, it pays out right away. A disputed bet waits for an
-// admin; admins' calls are always final and immediate.
+// Settling: only the bet's creator can call the result, and their call pays out right
+// away. If they never call it, everyone is refunded after the grace period.
+// (pending/disputed only show up on bets that were called before this rule.)
 //
-// Status: open → locked (betting closed) → pending (result called) → settled
-//                                                   ↘ disputed → settled by an admin
+// Status: open → locked (betting closed) → settled | void
 // ---------------------------------------------------------------------------
 
 const ACTIVE_STATUSES = ['open', 'locked', 'pending', 'disputed'];
@@ -380,18 +388,34 @@ const ACTIVE_STATUSES = ['open', 'locked', 'pending', 'disputed'];
 /**
  * @param {Date} closesAt - When betting stops
  * @param {Date|null} settleAt - When the answer should be known; the creator gets pinged then
+ * @param {[string, string]} sides - Names for the two sides. Stored as 'yes'/'no' underneath, so
+ *   e.g. "Vikings" vs "Lions" settles through the same code as a plain yes/no bet
  */
-function createCustomMarket(creator, question, closesAt, settleAt, channelId) {
+function createCustomMarket(creator, question, closesAt, settleAt, channelId, sides = ['Yes', 'No']) {
     return BetMarket.create({
         type: 'custom',
         question,
-        options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+        options: [{ value: 'yes', label: sides[0] }, { value: 'no', label: sides[1] }],
         payoutMode: 'pool',
         closesAt,
         settleAt,
         creatorId: creator.id,
         channelId,
     });
+}
+
+/**
+ * Push a time that falls in quiet hours to when they end, so nobody gets pinged overnight.
+ * Quiet hours wrap past midnight (start is late evening, end is morning), server-local time.
+ */
+function outsideQuietHours(date) {
+    const { start, end } = betting.quietHours;
+    const hour = date.getHours();
+    if (hour < start && hour >= end) return date;
+    const next = new Date(date);
+    if (hour >= start) next.setDate(next.getDate() + 1);
+    next.setHours(end, 0, 0, 0);
+    return next;
 }
 
 /** When a custom market should be settled: its settle time, or when betting closes */
@@ -409,84 +433,31 @@ async function involvedIds(market, transaction) {
     return [...new Set([market.creatorId, ...bettors.map(b => b.userId)].filter(Boolean))];
 }
 
-/** "Yes / No / Call it off / Not yet" buttons for the settle reminder */
-function settleButtons(marketId) {
+/** "<side 1> / <side 2> / Call it off / Ask tomorrow / Pick a date" buttons for the settle reminder */
+function settleButtons(market) {
+    const marketId = market.id;
     return new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:yes`).setLabel('Yes').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:no`).setLabel('No').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:yes`).setLabel(optionLabel(market, 'yes')).setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:no`).setLabel(optionLabel(market, 'no')).setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId(`bet-settle:${marketId}:void`).setLabel('Call it off (refund)').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:snooze`).setLabel('Not yet — ask tomorrow').setEmoji('😴').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:snooze`).setLabel('Ask tomorrow').setEmoji('😴').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`bet-settle:${marketId}:later`).setLabel('Pick a date').setEmoji('📅').setStyle(ButtonStyle.Secondary),
     );
 }
 
-/** Ping the creator to call the result, with one-tap buttons */
-async function sendSettleReminder(client, market) {
-    if (!market.channelId) return;
-    const link = market.messageId ? ` ([the bet](https://discord.com/channels/${guildId}/${market.channelId}/${market.messageId}))` : '';
-    const refundAt = Math.floor((settleDueAt(market).getTime() + betting.customSettleGraceHours * HOUR_MS) / 1000);
-    const nag = market.remindedAt ? 'Still waiting on you,' : 'Time to settle up,';
-    try {
-        const channel = await client.channels.fetch(market.channelId);
-        await channel.send({
-            content: `⏰ ${nag} <@${market.creatorId}>! How did it go?\n> ${market.question}${link}\n` +
-                `-# Anyone in the bet can make the call, and anyone else in it has ${betting.disputeWindowHours}h to dispute. ` +
-                `If nobody calls it, everyone's refunded <t:${refundAt}:R>.`,
-            components: [settleButtons(market.id)],
-            allowedMentions: { users: [market.creatorId] },
-        });
-    }
-    catch (error) {
-        console.error('Could not send settle reminder:', error.message);
-    }
-}
-
-/** The public "X says the answer is Y" post with Agree / Dispute buttons */
-function proposalPayload(market, involved) {
-    const { outcome, by, endsAt, agreed } = market.proposal;
-    const others = involved.filter(id => id !== by);
-    const endsUnix = Math.floor(new Date(endsAt).getTime() / 1000);
-    return {
-        content: `⚖️ <@${by}> says the answer is **${outcomeLabel(market, outcome)}**\n> ${market.question}\n` +
-            `Pays out <t:${endsUnix}:R> unless someone disputes. ✅ ${agreed.length}/${involved.length} agree — if everyone does, it pays out now.` +
-            (others.length ? `\n-# ${others.map(id => `<@${id}>`).join(' ')} — you're in this bet, so you can agree or dispute.` : ''),
-        components: [new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId(`bet-agree:${market.id}`).setLabel('Agree').setEmoji('✅').setStyle(ButtonStyle.Success),
-            new ButtonBuilder().setCustomId(`bet-dispute:${market.id}`).setLabel('Dispute').setEmoji('⚠️').setStyle(ButtonStyle.Danger),
-        )],
-        allowedMentions: { users: others },
-    };
-}
-
 /**
- * Someone involved calls the result. Locks betting and starts the dispute window.
- * @returns {Promise<{ error: string } | { market, involved: string[], final: boolean }>}
- *   final = they're the only one involved, so there's nobody to dispute it
+ * The creator calls the result. Always final: the caller pays it out with settleMarketNow.
+ * @returns {Promise<{ error: string } | { market, final: true }>}
  */
-async function proposeOutcome(marketId, userId, outcome) {
-    return sequelize.transaction(async transaction => {
-        const market = await BetMarket.findByPk(marketId, { transaction, lock: transaction.LOCK.UPDATE });
-        if (!market) return { error: 'No market with that number. 🤔' };
-        if (market.type !== 'custom') return { error: 'That market settles itself. Admins can only void it.' };
-        if (market.status === 'pending') return { error: 'Someone already called it — agree or dispute their call instead.' };
-        if (market.status === 'disputed') return { error: 'That one\'s disputed, so an admin has to make the call. 🧑‍⚖️' };
-        if (!['open', 'locked'].includes(market.status)) return { error: 'That one\'s already been settled.' };
-
-        const involved = await involvedIds(market, transaction);
-        if (!involved.includes(userId)) return { error: 'Only the creator and people who bet on it can call the result. 🙅' };
-
-        const endsAt = new Date(Date.now() + betting.disputeWindowHours * HOUR_MS);
-        await market.update({
-            status: 'pending',
-            proposal: { outcome, by: userId, endsAt: endsAt.toISOString(), agreed: [userId] },
-        }, { transaction });
-        return { market, involved, final: involved.length === 1 };
-    });
+async function proposeOutcome(marketId, userId) {
+    const market = await BetMarket.findByPk(marketId);
+    if (!market) return { error: 'No market with that number. 🤔' };
+    if (market.type !== 'custom') return { error: 'That market settles itself.' };
+    if (!ACTIVE_STATUSES.includes(market.status)) return { error: 'That one\'s already been settled.' };
+    if (userId !== market.creatorId) return { error: `Only <@${market.creatorId}> (who opened the bet) can settle it. 🙅` };
+    return { market, final: true };
 }
 
-/** Remember where the proposal post is, so its buttons can be cleared later */
-async function setProposalMessage(market, message) {
-    await market.update({ proposal: { ...market.proposal, channelId: message.channelId, messageId: message.id } });
-}
 
 /**
  * Agree with or dispute the current call.
@@ -517,7 +488,147 @@ async function respondToProposal(marketId, userId, action) {
     });
 }
 
-/** Strip the Agree/Dispute buttons off a proposal post once it's decided */
+// ---------------------------------------------------------------------------
+// The bet card and its thread
+//
+// Every public bet has one message in the bets channel, its card, which edits itself
+// through the bet's whole life: odds and bettors, the settle buttons, then the payouts.
+// A thread hangs off the card, and everything else about that bet goes there: each bet
+// placed, settle reminders, the result. The card shows at the top of the thread, so its
+// buttons work from inside it. Bettors are added to the thread so they see the activity.
+// Something that needs attention (a settle reminder, a call to agree on) is a single
+// "ping" in the thread, replaced by the next one and deleted once it's handled.
+//
+// Deth toot bets are secret, so they get no card until they settle.
+// ---------------------------------------------------------------------------
+
+const THREAD_NAME_LENGTH = 100;
+// Settled threads fall out of the channel's thread list after a quiet day; posting brings them back
+const THREAD_ARCHIVE = ThreadAutoArchiveDuration.OneDay;
+
+/** A card's thread, starting one if it doesn't have one yet (e.g. cards from before threads) */
+async function marketThread(client, market) {
+    if (!market.messageId) return null;
+    const card = await fetchMessage(client, market.channelId, market.messageId);
+    if (!card) return null;
+    if (card.thread) return card.thread;
+    try {
+        return await card.startThread({ name: truncate(`🎲 ${market.question}`, THREAD_NAME_LENGTH), autoArchiveDuration: THREAD_ARCHIVE });
+    }
+    catch (error) {
+        console.error('Could not start a bet thread:', error.message);
+        return null;
+    }
+}
+
+/**
+ * Post in a bet's thread (or the bets channel if it has none). Quiet unless the payload says otherwise.
+ * @param {string} [joinUserId] - Add this person to the thread so they follow it
+ * @returns {Promise<import('discord.js').Message|null>}
+ */
+async function postInThread(client, market, payload, joinUserId = null) {
+    try {
+        const thread = await marketThread(client, market);
+        const target = thread ?? await client.channels.fetch(betsChannelFor(market.channelId));
+        // Sending to an archived thread unarchives it, so join after posting
+        const message = await target.send({ allowedMentions: { parse: [] }, ...payload });
+        if (thread && joinUserId) await thread.members.add(joinUserId).catch(() => null);
+        return message;
+    }
+    catch (error) {
+        console.error('Could not post in the bet thread:', error.message);
+        return null;
+    }
+}
+
+/**
+ * Post a market's card and start its thread, or bring an existing card up to date.
+ * Called on every bet, so the first one on an automatic market is what makes its card.
+ */
+async function showMarket(client, market) {
+    await market.reload();
+    if (market.messageId) return refreshMarketPost(client, market);
+
+    try {
+        const channel = await client.channels.fetch(betsChannelFor(market.channelId));
+        const card = await channel.send({ ...await marketCardPayload(market), allowedMentions: { parse: [] } });
+        // Two first bets at once can both get here; only one card survives
+        const [claimed] = await BetMarket.update(
+            { messageId: card.id, channelId: card.channelId },
+            { where: { id: market.id, messageId: null } },
+        );
+        await market.reload();
+        if (!claimed) {
+            await card.delete().catch(() => null);
+            return refreshMarketPost(client, market);
+        }
+        await marketThread(client, market);
+    }
+    catch (error) {
+        console.error('Could not post the bet card:', error.message);
+    }
+}
+
+/**
+ * Show a bet on its card and log it in the thread, adding the bettor to the thread.
+ * @returns {Promise<import('discord.js').Message|null>} The thread post, for linking to
+ */
+async function logBet(client, market, discordUser, text) {
+    await showMarket(client, market);
+    return postInThread(client, market, { content: text }, discordUser.id);
+}
+
+/** Delete the bet's current ping, if any (older pings sit in the channel, not the thread) */
+async function clearPing(client, market) {
+    if (!market.pingMessageId) return;
+    const message = (market.messageId && await fetchMessage(client, market.messageId, market.pingMessageId)) ||
+        await fetchMessage(client, betsChannelFor(market.channelId), market.pingMessageId);
+    await message?.delete().catch(() => null);
+    await market.update({ pingMessageId: null });
+}
+
+/** Replace the bet's ping with a new one in its thread */
+async function pingAboutMarket(client, market, payload, mentionIds = []) {
+    await clearPing(client, market);
+    const message = await postInThread(client, market, { ...payload, allowedMentions: { users: mentionIds } });
+    if (message) await market.update({ pingMessageId: message.id });
+}
+
+/** Ping everyone in the bet to call the result (the buttons are on the card) */
+async function sendSettleReminder(client, market) {
+    if (!market.channelId) return;
+    const refundAt = Math.floor((settleDueAt(market).getTime() + betting.customSettleGraceHours * HOUR_MS) / 1000);
+    const nag = market.remindedAt ? 'Still waiting on you,' : 'Time to settle up,';
+    const involved = await involvedIds(market);
+    await pingAboutMarket(client, market, {
+        content: `⏰ ${nag} ${involved.map(id => `<@${id}>`).join(' ')}! Who won? Tap the result on the bet at the top of this thread.\n` +
+            `-# Only <@${market.creatorId}> (who opened it) can make the call. ` +
+            `If they don't, everyone's refunded <t:${refundAt}:R>.`,
+        // No card to tap (its post failed), so put the buttons here instead
+        components: market.messageId ? [] : [settleButtons(market)],
+    }, involved);
+}
+
+/** Ping the others in the bet to agree with or dispute a call */
+async function sendProposalPing(client, market, involved) {
+    const { outcome, by, endsAt } = market.proposal;
+    const others = involved.filter(id => id !== by);
+    const endsUnix = Math.floor(new Date(endsAt).getTime() / 1000);
+    await pingAboutMarket(client, market, {
+        content: `⚖️ <@${by}> called it → **${outcomeLabel(market, outcome)}**\n` +
+            `${others.map(id => `<@${id}>`).join(' ')} — agree or dispute on the bet. It pays out <t:${endsUnix}:R> if nobody disputes.`,
+    }, others);
+}
+
+/** Swap the ping for a note that an admin needs to step in */
+async function sendDisputePing(client, market) {
+    const { by, disputedBy } = market.proposal;
+    await pingAboutMarket(client, market, {
+        content: `⚠️ <@${disputedBy}> disputed <@${by}>'s call. An admin has to rule: \`/bet settle market:${market.id}\``,
+    });
+}
+
+/** Strip the Agree/Dispute buttons off an old-style proposal post (from before bet cards) */
 async function closeProposalPost(client, market) {
     const proposal = market.proposal;
     if (!proposal?.messageId) return;
@@ -528,19 +639,45 @@ async function closeProposalPost(client, market) {
 }
 
 /**
- * Pay out (or refund, outcome 'void') right now. Used for admin rulings, unanimous
- * agreement, and dispute windows that ran out.
- * @returns {Promise<string|null>} Results text, or null if it was already settled
+ * Pay out (or refund, outcome 'void') right now, turn the card into the results, and post
+ * the payouts in the thread.
+ * @param {string|null} note - How it was decided, e.g. "🤝 Everyone agreed"
+ * @param {Map<string, string>} [refundNotes] - See resolveMarket
+ * @returns {Promise<{ text: string|null } | null>} null if it was already settled
  */
-async function settleMarketNow(client, market, outcome) {
-    const result = await resolveMarket(market.id, outcome === 'void' ? null : outcome);
+async function settleMarketNow(client, market, outcome, note = null, refundNotes = new Map()) {
+    const result = await resolveMarket(market.id, outcome === 'void' ? null : outcome, refundNotes);
     if (!result) return null;
-    await refreshMarketPost(client, result.market);
+
+    await clearPing(client, result.market);
     await closeProposalPost(client, result.market);
-    return result.text ?? `🎲 **${market.question}** settled — nobody had bet on it.`;
+    await showResult(client, result.market, result.text, note);
+    return { text: result.text };
 }
 
-/** One-line status for the bet post and /bet list */
+async function showResult(client, market, text, note) {
+    const payload = await marketCardPayload(market, note);
+    const card = market.messageId ? await fetchMessage(client, market.channelId, market.messageId) : null;
+
+    if (card) {
+        await card.edit(payload).catch(error => console.error('Could not update the bet card:', error.message));
+        await postInThread(client, market, { content: truncate([note, text ?? 'Nobody had bet on it.'].filter(Boolean).join('\n\n'), 2000) });
+        return;
+    }
+
+    // No card yet: a secret deth toot bet being revealed, or a card that failed to post
+    if (!text && market.type !== 'custom') return;
+    try {
+        const channel = await client.channels.fetch(betsChannelFor(market.channelId));
+        const message = await channel.send({ ...payload, allowedMentions: { parse: [] } });
+        await market.update({ channelId: message.channelId, messageId: message.id });
+    }
+    catch (error) {
+        console.error('Could not post the bet result:', error.message);
+    }
+}
+
+/** One-line status for a custom bet's card and /bet list */
 function customStatusLine(market) {
     const closesUnix = Math.floor(market.closesAt.getTime() / 1000);
     const settleUnix = Math.floor(settleDueAt(market).getTime() / 1000);
@@ -550,7 +687,7 @@ function customStatusLine(market) {
         case 'locked': return `Betting closed — result due <t:${settleUnix}:R>`;
         case 'pending': {
             const endsUnix = Math.floor(new Date(market.proposal.endsAt).getTime() / 1000);
-            return `<@${market.proposal.by}> called it **${outcomeLabel(market, market.proposal.outcome)}** — pays out <t:${endsUnix}:R> unless disputed`;
+            return `⚖️ <@${market.proposal.by}> called it **${outcomeLabel(market, market.proposal.outcome)}** — pays out <t:${endsUnix}:R> unless disputed`;
         }
         case 'disputed': return `⚠️ Disputed by <@${market.proposal.disputedBy}> — an admin has to rule with \`/bet settle market:${market.id}\``;
         case 'settled': return `Settled: **${optionLabel(market, market.outcome)}**`;
@@ -558,41 +695,114 @@ function customStatusLine(market) {
     }
 }
 
-/** Embed + Yes/No buttons for a custom market's post */
-async function customMarketPayload(market) {
-    const bets = await Bet.findAll({ where: { marketId: market.id }, raw: true });
-    const pools = market.options.map(option => {
-        const onSide = bets.filter(b => b.choice === option.value);
-        const total = onSide.reduce((sum, b) => sum + b.wager, 0);
-        return { option, total, count: onSide.length };
+/** How an automatic market settles, for its card */
+function fixedStatusLine(market) {
+    const closes = `betting closes <t:${Math.floor(market.closesAt.getTime() / 1000)}:R>`;
+    if (market.type === 'gac') return `Settles when someone runs /gac • ${closes}`;
+    if (market.subjectUserId) return `Settles when <@${market.subjectUserId}> posts today's score • ${closes}`;
+    return closes[0].toUpperCase() + closes.slice(1);
+}
+
+/** "@ban 50 · @son 20", biggest first */
+function bettorList(bets) {
+    if (bets.length === 0) return '*Nobody yet*';
+    return truncate(bets.map(b => `<@${b.userId}> ${b.wager.toLocaleString('en-US')}`).join(' · '), 1000);
+}
+
+/** The card for a finished bet: who won and lost */
+function finishedEmbed(market, bets, note) {
+    const embed = new EmbedBuilder().setFooter({ text: `Market #${market.id}` });
+    const noteLine = note ? `\n\n${note}` : '';
+
+    if (market.status === 'void') {
+        const refunds = bets.length ? `All ${bets.length} wager${bets.length !== 1 ? 's' : ''} refunded.` : 'Nobody had bet on it.';
+        return embed.setColor(0x747F8D).setTitle(truncate(`🚫 Called off: ${market.question}`, 256)).setDescription(refunds + noteLine);
+    }
+
+    const lines = bets.map(bet => {
+        if (bet.payout > 0) return `✅ <@${bet.userId}> +${formatCoins(bet.payout)}`;
+        if (bet.payout < 0) return `❌ <@${bet.userId}> -${formatCoins(-bet.payout)}${unmatchedNote(bet.wager, bet.payout)}`;
+        return `↩️ <@${bet.userId}> refunded ${formatCoins(bet.wager)}`;
     });
+    const allRefunded = bets.length > 0 && bets.every(b => b.payout === 0);
+    const body = bets.length === 0 ? 'Nobody had bet on it.'
+        : lines.join('\n') + (allRefunded ? '\n*Nobody on the other side, so everyone got their stake back.*' : '');
+    return embed
+        .setColor(0x2ECC71)
+        .setTitle(truncate(`🎲 ${market.question} → ${optionLabel(market, market.outcome)}`, 256))
+        .setDescription(truncate(body, 3800) + noteLine);
+}
 
-    const embed = new EmbedBuilder()
-        .setColor({ open: 0x5865F2, pending: 0xF1C40F, disputed: 0xE67E22 }[market.status] ?? 0x747F8D)
-        .setTitle(`🎲 ${market.question}`)
-        .setDescription(`${customStatusLine(market)}\nWinners split the losing side's pot.`)
-        .addFields(pools.map(({ option, total, count }) => ({
-            name: option.label,
-            value: `${formatCoins(total)} from ${count} bettor${count !== 1 ? 's' : ''}`,
-            inline: true,
-        })))
-        .setFooter({ text: `Market #${market.id} • opened by a degenerate` });
-
-    const buttons = new ActionRowBuilder().addComponents(market.options.map(option =>
+/** "Bet <side>" buttons, five to a row (GAC has eight categories) */
+function pickButtons(market) {
+    const buttons = market.options.map(option =>
         new ButtonBuilder()
             .setCustomId(`bet-pick:${market.id}:${option.value}`)
-            .setLabel(`Bet ${option.label}`)
-            .setStyle(option.value === 'yes' ? ButtonStyle.Success : ButtonStyle.Danger)
+            .setLabel(truncate(`Bet ${option.label}`, 80))
+            .setStyle(market.payoutMode === 'pool' ? (option.value === 'yes' ? ButtonStyle.Success : ButtonStyle.Danger) : ButtonStyle.Primary)
             .setDisabled(!isOpen(market)),
-    ));
+    );
+    const rows = [];
+    for (let i = 0; i < buttons.length; i += 5) rows.push(new ActionRowBuilder().addComponents(buttons.slice(i, i + 5)));
+    return rows;
+}
 
-    return { embeds: [embed], components: [buttons] };
+/** The buttons a card shows at each stage: pick a side → call the result → agree or dispute */
+function cardButtons(market) {
+    if (market.status === 'open') return pickButtons(market);
+    if (market.status === 'locked') return [settleButtons(market)];
+    if (market.status === 'pending') {
+        return [new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId(`bet-agree:${market.id}`).setLabel('Agree').setEmoji('✅').setStyle(ButtonStyle.Success),
+            new ButtonBuilder().setCustomId(`bet-dispute:${market.id}`).setLabel('Dispute').setEmoji('⚠️').setStyle(ButtonStyle.Danger),
+        )];
+    }
+    return [];
+}
+
+/**
+ * Embed + buttons for a bet's card at its current stage.
+ * @param {string|null} note - Shown on a finished card: how it was decided
+ */
+async function marketCardPayload(market, note = null) {
+    const bets = await Bet.findAll({ where: { marketId: market.id }, order: [['wager', 'DESC']], raw: true });
+
+    if (market.status === 'settled' || market.status === 'void') {
+        return { embeds: [finishedEmbed(market, bets, note)], components: [] };
+    }
+
+    const pool = market.payoutMode === 'pool';
+    let status = pool ? customStatusLine(market) : fixedStatusLine(market);
+    if (market.status === 'pending') {
+        const involved = await involvedIds(market);
+        status += ` • ✅ ${market.proposal.agreed.length}/${involved.length} agree`;
+    }
+    const opener = market.creatorId ? `Opened by <@${market.creatorId}>\n` : '';
+    const howItPays = pool ? poolRuleText() : 'Fixed odds: a win pays your stake × the odds, plus your stake back.';
+    const stakeOn = value => bets.filter(b => b.choice === value).reduce((sum, b) => sum + b.wager, 0);
+    const pot = bets.reduce((sum, b) => sum + b.wager, 0);
+
+    const embed = new EmbedBuilder()
+        .setColor({ open: 0x5865F2, locked: 0x5865F2, pending: 0xF1C40F, disputed: 0xE67E22 }[market.status] ?? 0x747F8D)
+        .setTitle(truncate(`🎲 ${market.question}`, 256))
+        .setDescription(`${opener}${status}\n${howItPays}\n-# Bets and the result go in the thread.`)
+        .addFields(market.options.map(option => {
+            const onSide = bets.filter(b => b.choice === option.value);
+            const total = stakeOn(option.value);
+            const name = pool ? option.label : `${option.label} · ${option.multiplier}:1`;
+            // Pools: what this side would take home between them if it won, as things stand
+            const wins = pool && total > 0 ? ` · wins ${poolPayout(total, pot - total).toLocaleString('en-US')} if right` : '';
+            return { name: truncate(name, 256), value: `${formatCoins(total)}${wins}\n${bettorList(onSide)}`, inline: true };
+        }))
+        .setFooter({ text: `Market #${market.id}` });
+
+    return { embeds: [embed], components: cardButtons(market) };
 }
 
 async function refreshMarketPost(client, market) {
     if (!market.messageId) return;
     const message = await fetchMessage(client, market.channelId, market.messageId);
-    if (message) await message.edit(await customMarketPayload(market)).catch(() => null);
+    if (message) await message.edit(await marketCardPayload(market)).catch(() => null);
 }
 
 // ---------------------------------------------------------------------------
@@ -606,7 +816,7 @@ async function refreshMarketPost(client, market) {
 async function sweepCustomMarket(client, market, now) {
     if (market.status === 'pending') {
         if (new Date(market.proposal.endsAt) <= now) {
-            await announce(client, market.channelId, await settleMarketNow(client, market, market.proposal.outcome));
+            await settleMarketNow(client, market, market.proposal.outcome, `⏰ <@${market.proposal.by}>'s call stood — nobody disputed it.`);
         }
         return;
     }
@@ -616,7 +826,7 @@ async function sweepCustomMarket(client, market, now) {
     const disputedAt = market.proposal?.disputedAt ? new Date(market.proposal.disputedAt) : null;
     const graceStart = disputedAt && disputedAt > due ? disputedAt : due;
     if (now - graceStart > betting.customSettleGraceHours * HOUR_MS) {
-        await announce(client, market.channelId, await settleMarketNow(client, market, 'void'));
+        await settleMarketNow(client, market, 'void', '⏳ Nobody settled it in time, so everyone was refunded.');
         return;
     }
     if (market.status === 'disputed') return;
@@ -625,7 +835,8 @@ async function sweepCustomMarket(client, market, now) {
         await market.update({ status: 'locked' });
         await refreshMarketPost(client, market);
     }
-    if (due <= now && (!market.remindedAt || now - market.remindedAt >= betting.settleReminderEveryHours * HOUR_MS)) {
+    // Reminders wait out quiet hours; everything else above still runs overnight
+    if (due <= now && outsideQuietHours(now) <= now && (!market.remindedAt || now - market.remindedAt >= betting.settleReminderEveryHours * HOUR_MS)) {
         await sendSettleReminder(client, market);
         await market.update({ remindedAt: now });
     }
@@ -652,8 +863,8 @@ async function sweepMarkets(client) {
         }
 
         // A deth toot window that ran out means they stayed clean; anything else just never happened
-        const result = await resolveMarket(market.id, market.type === 'dethtoot' ? 'no' : null);
-        await announce(client, market.channelId, result?.text);
+        if (market.type === 'dethtoot') await settleMarketNow(client, market, 'no', '🧘 24 hours, no toot.');
+        else await settleMarketNow(client, market, 'void', '⏳ It never happened today, so everyone was refunded.');
     }
 }
 
@@ -690,9 +901,10 @@ module.exports = {
     findOrCreateMarket,
     placeBet,
     resolveMarket,
-    announce,
     betsChannelFor,
-    postBetRecord,
+    logBet,
+    showMarket,
+    postInThread,
     endOfToday,
     openScoreMarket,
     settleScoreMarket,
@@ -700,13 +912,15 @@ module.exports = {
     settleDethTootMarket,
     createCustomMarket,
     settleDueAt,
+    outsideQuietHours,
     customStatusLine,
-    proposalPayload,
+    clearPing,
+    sendProposalPing,
+    sendDisputePing,
     proposeOutcome,
-    setProposalMessage,
     respondToProposal,
     settleMarketNow,
-    customMarketPayload,
+    marketCardPayload,
     refreshMarketPost,
     getOpenBets,
     listOpenMarkets,

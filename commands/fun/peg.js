@@ -7,7 +7,8 @@ module.exports = {
 		const today = new Date().toLocaleString('en-us', { weekday: 'long' });
 		if (today === 'Wednesday') {
 			interaction.reply(`https://klipy.com/gifs/batpeg-batpeg-wednesday`);
-		} else {
+		}
+		else {
 			interaction.reply(`How much Peg could Peg's peg peg if Peg's peg could peg Peg?`);
 		}
 	},

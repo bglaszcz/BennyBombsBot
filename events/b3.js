@@ -1,13 +1,21 @@
 const { Events } = require('discord.js');
 const { generateText, SafetyBlockError } = require('../services/gemini');
 const userMemory = require('../services/userMemory');
+const { getBotIdentity, describeBotIdentity, getPlantedMemory, describePlantedMemory, describeAlias } = require('../services/shop');
+const { getNickname } = require('../utils/getNickname');
+const { formatKnowledgeForPrompt } = require('../services/botKnowledge');
 
 // Configuration constants
-const MAX_MESSAGE_LENGTH = 2000; // Discord's message length limit
-const MAX_CONTEXT_MESSAGES = 5; // Number of previous messages to include in context
-const CONVERSATION_TIMEOUT = 10 * 60 * 1000; // 10 minutes - conversations expire after this
-const TYPING_INTERVAL = 5000; // 5 seconds - refresh typing indicator
-const CLEANUP_INTERVAL = 15 * 60 * 1000; // 15 minutes - periodic cleanup of expired conversations
+// Discord's message length limit
+const MAX_MESSAGE_LENGTH = 2000;
+// Number of previous messages to include in context
+const MAX_CONTEXT_MESSAGES = 5;
+// 10 minutes - conversations expire after this
+const CONVERSATION_TIMEOUT = 10 * 60 * 1000;
+// 5 seconds - refresh typing indicator
+const TYPING_INTERVAL = 5000;
+// 15 minutes - periodic cleanup of expired conversations
+const CLEANUP_INTERVAL = 15 * 60 * 1000;
 
 // Store conversation history with better structure
 const conversations = new Map();
@@ -80,7 +88,7 @@ module.exports = {
     const userId = message.author.id;
 
     // Local to this request so overlapping pings in one channel can't leak each other's interval
-    const sendTyping = () => message.channel.sendTyping().catch(() => {});
+    const sendTyping = () => message.channel.sendTyping().catch(() => null);
     sendTyping();
     const typingInterval = setInterval(sendTyping, TYPING_INTERVAL);
 
@@ -97,8 +105,8 @@ module.exports = {
         userMemory.cleanOldMemories(userId);
       }
 
-      // Get the user's nickname for consistent usage
-      const userNickname = memory.nickname || message.author.username;
+      // Get the user's nickname for consistent usage (a shop alias wins while it lasts)
+      const userNickname = getNickname(userId, message.author.username);
 
       const conversation = getConversation(message.channel.id);
 
@@ -109,17 +117,21 @@ module.exports = {
       conversation.addMessage('user', userMessage, userNickname, userId);
 
       const context = conversation.getContext();
-      const memoryContext = userMemory.formatMemoryForPrompt(userId);
+      // Plus anything someone paid to plant about them in the shop
+      const memoryContext = userMemory.formatMemoryForPrompt(userId) +
+        describeAlias(userId) +
+        describePlantedMemory(await getPlantedMemory(userId), userNickname);
+      const identity = await getBotIdentity(message.guild);
 
       let response;
       try {
-        response = await generateText(formatPrompt(context, message, memoryContext, userNickname));
+        response = await generateText(formatPrompt(context, message, memoryContext, userNickname, identity));
       }
       catch (error) {
         if (!(error instanceof SafetyBlockError)) throw error;
         // Safety filter triggered — retry once with a plain, memory-free prompt
         console.warn('Chat response blocked, retrying with fallback prompt:', error.message);
-        response = await generateText(formatFallbackPrompt(context, message, userNickname));
+        response = await generateText(formatFallbackPrompt(context, message, userNickname, identity));
       }
 
       // In the background: note which memories the reply brought up (so they aren't
@@ -141,7 +153,7 @@ module.exports = {
         ? "I can't process that request, but I'm happy to chat about something else! 😊"
         : 'Sorry, I encountered an error while processing your message.';
 
-      await message.reply(errorMessage).catch(() => {});
+      await message.reply(errorMessage).catch(() => null);
     }
     finally {
       clearInterval(typingInterval);
@@ -149,8 +161,11 @@ module.exports = {
   },
 };
 
-function formatPrompt(context, message, memoryContext, userNickname) {
+function formatPrompt(context, message, memoryContext, userNickname, identity) {
   const systemPrompt = `
+Who you are:
+${describeBotIdentity(identity)}
+
 Your personality:
 - You're a chill, friendly presence who genuinely enjoys hanging out and chatting
 - You have a sharp wit and CAN roast or be sarcastic, but you don't lead with it
@@ -179,7 +194,7 @@ Current context:
 
 What you remember about this user:
 ${memoryContext}
-
+${formatKnowledgeSection(message.client, context)}
 Remember:
 - No hate speech or discriminatory comments; deflect such remarks without repeating the content
 - If someone's genuinely upset, drop the jokes and be supportive and kind
@@ -188,14 +203,28 @@ Remember:
 Previous conversation:`;
 
   const contextMessages = context
-    .map(msg => `${msg.username || (msg.role === 'user' ? 'User' : 'Assistant')}: ${msg.content}`)
+    .map(msg => `${msg.role === 'user' ? (msg.username || 'User') : `${identity.name} (you)`}: ${msg.content}`)
     .join('\n');
 
   return `${systemPrompt}\n\n${contextMessages}`;
 }
 
-function formatFallbackPrompt(context, message, userNickname) {
-  const systemPrompt = `You are a helpful Discord chat assistant. Please respond to the conversation in a friendly and appropriate way, focusing on being helpful and clear.
+// Only included when the conversation is about the bot's features; empty otherwise
+function formatKnowledgeSection(client, context) {
+  const knowledge = formatKnowledgeForPrompt(client, context.map(msg => msg.content).join('\n'));
+  if (!knowledge) return '';
+  return `
+What you can do in this server (your own features):
+${knowledge}
+
+When someone asks about the server, the bot, Bomb Bucks, or how to do something:
+- Answer from the features above and point them to the right command (e.g. "try /shop")
+- Never invent commands, items, or features that aren't listed. If it doesn't exist, say so (a joke is fine)
+`;
+}
+
+function formatFallbackPrompt(context, message, userNickname, identity) {
+  const systemPrompt = `You are ${identity.name}, a helpful Discord chat assistant. Please respond to the conversation in a friendly and appropriate way, focusing on being helpful and clear.
 
 Current context:
 - Server: ${message.guild?.name || 'DM'}
@@ -204,7 +233,7 @@ Current context:
 Previous conversation:`;
 
   const contextMessages = context
-    .map(msg => `${msg.username || (msg.role === 'user' ? 'User' : 'Assistant')}: ${msg.content}`)
+    .map(msg => `${msg.role === 'user' ? (msg.username || 'User') : `${identity.name} (you)`}: ${msg.content}`)
     .join('\n');
 
   return `${systemPrompt}\n\n${contextMessages}`;

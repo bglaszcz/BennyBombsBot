@@ -7,16 +7,17 @@ const rest = new REST({ version: '10' }).setToken(token);
     try {
         console.log('Listing global commands:');
         const globalCommands = await rest.get(
-            Routes.applicationCommands(clientId)
+            Routes.applicationCommands(clientId),
         );
         console.log(globalCommands);
 
         console.log('\nListing guild-specific commands:');
         const guildCommands = await rest.get(
-            Routes.applicationGuildCommands(clientId, guildId)
+            Routes.applicationGuildCommands(clientId, guildId),
         );
         console.log(guildCommands);
-    } catch (error) {
+    }
+    catch (error) {
         console.error(error);
     }
 })();

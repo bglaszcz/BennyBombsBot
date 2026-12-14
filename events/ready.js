@@ -5,7 +5,7 @@ const { wordleReminderJob } = require('../services/wordleReminderScheduler');
 const { gazetteJob } = require('../services/gazette');
 const { weeklyChampionsJob } = require('../services/weeklyChampions');
 const { marketSweepJob } = require('../services/bets');
-const { nicknameExpiryJob } = require('../services/shop');
+const { nicknameExpiryJob, renameJob, plantedMemoryJob } = require('../services/shop');
 const { resumeTrials } = require('../services/trial');
 
 function sweepAllMemories() {
@@ -35,6 +35,8 @@ module.exports = {
 		scheduleDaily(weeklyChampionsJob);
 		scheduleRecurring(marketSweepJob);
 		scheduleRecurring(nicknameExpiryJob);
+		scheduleRecurring(renameJob);
+		scheduleRecurring(plantedMemoryJob);
 		startScheduler(client);
 
 		resumeTrials(client).catch(error => console.error('Failed to resume trials:', error));

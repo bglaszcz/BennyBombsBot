@@ -23,7 +23,6 @@ const models = {
     // Historical name — it now logs Gemini image requests
     OpenAIAPIUsage: require('./OpenAIAPIUsage')(sequelize, DataTypes),
     OutOfContext: require('./OutOfContext')(sequelize, DataTypes),
-    StarboardPost: require('./StarboardPost')(sequelize, DataTypes),
     Trial: require('./Trial')(sequelize, DataTypes),
     TrialVote: require('./TrialVote')(sequelize, DataTypes),
     User: require('./User')(sequelize, DataTypes),
