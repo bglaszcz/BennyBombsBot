@@ -13,10 +13,16 @@ module.exports = {
 		.addUserOption(option => option
 			.setName('user')
 			.setDescription('Whose wallet to peek at (defaults to you)')
+			.setRequired(false))
+		.addBooleanOption(option => option
+			.setName('private')
+			.setDescription('Only you can see the response (defaults to false)')
 			.setRequired(false)),
 
 	async execute(interaction) {
 		const target = interaction.options.getUser('user') || interaction.user;
+		const isPrivate = interaction.options.getBoolean('private') ?? false;
+
 		const [balance, allOpenBets, richest] = await Promise.all([
 			getBalance(target.id),
 			getOpenBets(target.id),
@@ -50,7 +56,11 @@ module.exports = {
 		}
 
 		embed.setFooter({ text: 'Earn by chatting, levelling up, and posting Wordle/MapTap scores' });
-		await interaction.reply({ embeds: [embed] });
+
+		await interaction.reply({
+			embeds: [embed],
+			...(isPrivate && { flags: MessageFlags.Ephemeral }),
+		});
 
 		if (secretBets.length > 0 && target.id === interaction.user.id) {
 			await interaction.followUp({
