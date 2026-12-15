@@ -8,6 +8,9 @@
  *          over/unders, deth toots) — see oddsFor()
  * - pool:  winners split the losers' stakes pro rata, capped so nobody wins more than
  *          poolMaxPayout × their wager; unmatched money goes back (custom yes/no bets) — see poolPayout()
+ * - free:  Wordle/MapTap over/unders. Every pick is free and a right one earns its option's
+ *          `reward` (see pickReward()); an optional wager on top pays the option's fixed-odds
+ *          `multiplier` like a fixed bet. A wager of 0 is a free pick only.
  *
  * Lock order is always market row → user rows, so bets and settlements can't deadlock.
  */
@@ -47,6 +50,18 @@ function oddsFor(p, payoutRate) {
     return Math.min(10, Math.max(0.1, Math.round(fair * payoutRate * 10) / 10));
 }
 
+/**
+ * Coins a free pick earns if right, for an outcome with probability p. Paying 2(1-p) × the base
+ * makes p × reward the same on both sides, so neither side is free money: it's all about the read.
+ */
+function pickReward(p) {
+    return Math.max(1, Math.round(betting.scorePickReward * 2 * (1 - p)));
+}
+
+function isFree(market) {
+    return market.payoutMode === 'free';
+}
+
 /** Probability from k hits in n tries, smoothed so small samples never say 0% or 100% */
 function smoothedProbability(k, n) {
     return (k + 1) / (n + 2);
@@ -73,8 +88,10 @@ async function placeBet(market, discordUser, choice, wager) {
     if (!market.options.some(o => o.value === choice)) return { error: "That's not one of the options. 🤨" };
     // You control your own score and your own toots
     if (market.subjectUserId === discordUser.id) return { error: 'No betting on yourself — that\'s match fixing. 🚔' };
-    if (wager < betting.minWager || wager > betting.maxWager) {
-        return { error: `Wagers must be between ${formatCoins(betting.minWager)} and ${formatCoins(betting.maxWager)}.` };
+    const freePickOnly = isFree(market) && wager === 0;
+    if (!freePickOnly && (wager < betting.minWager || wager > betting.maxWager)) {
+        const orFree = isFree(market) ? ' (or leave it blank for a free pick)' : '';
+        return { error: `Wagers must be between ${formatCoins(betting.minWager)} and ${formatCoins(betting.maxWager)}${orFree}.` };
     }
 
     try {
@@ -164,9 +181,12 @@ function computeNets(market, bets, outcome) {
         return { nets, refunded: false };
     }
 
-    const multiplier = market.options.find(o => o.value === outcome)?.multiplier ?? 0;
+    const winner = market.options.find(o => o.value === outcome);
+    const multiplier = winner?.multiplier ?? 0;
+    // Free picks: right ones also get the bonus, on top of anything their wager won
+    const bonus = isFree(market) ? winner?.reward ?? 0 : 0;
     for (const bet of bets) {
-        nets.set(bet.id, bet.choice === outcome ? Math.floor(bet.wager * multiplier) : -bet.wager);
+        nets.set(bet.id, bet.choice === outcome ? bonus + Math.floor(bet.wager * multiplier) : -bet.wager);
     }
     return { nets, refunded: false };
 }
@@ -177,15 +197,23 @@ function unmatchedNote(wager, net) {
     return net < 0 && back > 0 ? ` (${back.toLocaleString('en-US')} unmatched, refunded)` : '';
 }
 
+/** "All 3 wagers refunded." (free picks: "3 picks cancelled", plus any wagers refunded) */
+function voidedText(market, bets) {
+    const s = bets.length !== 1 ? 's' : '';
+    if (!isFree(market)) return `All ${bets.length} wager${s} refunded.`;
+    return `${bets.length} pick${s} cancelled${bets.some(b => b.wager > 0) ? '; any wagers were refunded' : ''}.`;
+}
+
 function summarize(market, bets, nets, outcome, refunded, refundNotes) {
     if (bets.length === 0) return null;
 
     if (outcome === null) {
-        return `🚫 **Bet called off:** ${market.question}\nAll ${bets.length} wager${bets.length !== 1 ? 's' : ''} refunded.`;
+        return `🚫 **Bet called off:** ${market.question}\n${voidedText(market, bets)}`;
     }
 
     const lines = bets.map(bet => {
         const net = nets.get(bet.id);
+        if (isFree(market) && net === 0) return `❌ <@${bet.userId}> missed`;
         if (refundNotes.has(bet.userId)) return `↩️ <@${bet.userId}> refunded ${formatCoins(bet.wager)} — ${refundNotes.get(bet.userId)}`;
         if (refunded) return `↩️ <@${bet.userId}> refunded ${formatCoins(bet.wager)}`;
         if (net >= 0) return `✅ <@${bet.userId}> +${formatCoins(net)}`;
@@ -272,8 +300,12 @@ const SCORE_MARKETS = {
     },
 };
 
-/** @returns {Promise<{ error: string } | { market }>} Today's over/under market for a player */
-async function openScoreMarket(type, player, channelId) {
+/**
+ * Today's line and sides for a player's over/under: the open market's if there is one, else
+ * freshly priced. Lets /bet show the line and odds before anyone commits.
+ * @returns {Promise<{ error: string } | { market } | { key, line, question, options }>}
+ */
+async function priceScoreMarket(type, player) {
     const config = SCORE_MARKETS[type];
     const name = getNickname(player.id, player.username);
     const puzzleKey = config.todayKey();
@@ -292,23 +324,37 @@ async function openScoreMarket(type, player, channelId) {
     }
 
     // The median, not the mean: MapTap's occasional disaster round drags the mean below a
-    // typical game, which made "over" a near-free win. Each side is then priced from how
-    // often it would have hit across these same games.
+    // typical game, which made "over" a near-free win. Each side's reward is then priced from
+    // how often it would have hit across these same games.
     const sorted = [...scores].sort((a, b) => a - b);
     const line = config.clampLine(sorted[Math.floor(sorted.length / 2)] + 0.5);
     const pUnder = smoothedProbability(scores.filter(s => s < line).length, scores.length);
     const rate = betting.payoutRates[type];
     const labels = config.labels(line);
 
-    const market = await findOrCreateMarket(key, {
-        type,
-        question: config.question(name, puzzleKey, line),
-        subjectUserId: player.id,
+    return {
+        key,
         line,
+        question: config.question(name, puzzleKey, line),
         options: [
-            { value: 'under', label: labels.under, multiplier: oddsFor(pUnder, rate) },
-            { value: 'over', label: labels.over, multiplier: oddsFor(1 - pUnder, rate) },
+            { value: 'under', label: labels.under, reward: pickReward(pUnder), multiplier: oddsFor(pUnder, rate) },
+            { value: 'over', label: labels.over, reward: pickReward(1 - pUnder), multiplier: oddsFor(1 - pUnder, rate) },
         ],
+    };
+}
+
+/** @returns {Promise<{ error: string } | { market }>} Today's over/under market for a player */
+async function openScoreMarket(type, player, channelId) {
+    const priced = await priceScoreMarket(type, player);
+    if (priced.error || priced.market) return priced;
+
+    const market = await findOrCreateMarket(priced.key, {
+        type,
+        question: priced.question,
+        subjectUserId: player.id,
+        line: priced.line,
+        payoutMode: 'free',
+        options: priced.options,
         // Voided at midnight if they never post
         closesAt: endOfToday(),
         channelId,
@@ -706,7 +752,7 @@ function fixedStatusLine(market) {
 /** "@ban 50 · @son 20", biggest first */
 function bettorList(bets) {
     if (bets.length === 0) return '*Nobody yet*';
-    return truncate(bets.map(b => `<@${b.userId}> ${b.wager.toLocaleString('en-US')}`).join(' · '), 1000);
+    return truncate(bets.map(b => `<@${b.userId}> ${b.wager ? b.wager.toLocaleString('en-US') : 'free'}`).join(' · '), 1000);
 }
 
 /** The card for a finished bet: who won and lost */
@@ -715,16 +761,18 @@ function finishedEmbed(market, bets, note) {
     const noteLine = note ? `\n\n${note}` : '';
 
     if (market.status === 'void') {
-        const refunds = bets.length ? `All ${bets.length} wager${bets.length !== 1 ? 's' : ''} refunded.` : 'Nobody had bet on it.';
+        const refunds = bets.length ? voidedText(market, bets) : 'Nobody had bet on it.';
         return embed.setColor(0x747F8D).setTitle(truncate(`🚫 Called off: ${market.question}`, 256)).setDescription(refunds + noteLine);
     }
 
+    const free = isFree(market);
     const lines = bets.map(bet => {
         if (bet.payout > 0) return `✅ <@${bet.userId}> +${formatCoins(bet.payout)}`;
+        if (free && bet.payout === 0) return `❌ <@${bet.userId}> missed`;
         if (bet.payout < 0) return `❌ <@${bet.userId}> -${formatCoins(-bet.payout)}${unmatchedNote(bet.wager, bet.payout)}`;
         return `↩️ <@${bet.userId}> refunded ${formatCoins(bet.wager)}`;
     });
-    const allRefunded = bets.length > 0 && bets.every(b => b.payout === 0);
+    const allRefunded = !free && bets.length > 0 && bets.every(b => b.payout === 0);
     const body = bets.length === 0 ? 'Nobody had bet on it.'
         : lines.join('\n') + (allRefunded ? '\n*Nobody on the other side, so everyone got their stake back.*' : '');
     return embed
@@ -738,7 +786,7 @@ function pickButtons(market) {
     const buttons = market.options.map(option =>
         new ButtonBuilder()
             .setCustomId(`bet-pick:${market.id}:${option.value}`)
-            .setLabel(truncate(`Bet ${option.label}`, 80))
+            .setLabel(truncate(`${isFree(market) ? 'Pick' : 'Bet'} ${option.label}`, 80))
             .setStyle(market.payoutMode === 'pool' ? (option.value === 'yes' ? ButtonStyle.Success : ButtonStyle.Danger) : ButtonStyle.Primary)
             .setDisabled(!isOpen(market)),
     );
@@ -772,13 +820,16 @@ async function marketCardPayload(market, note = null) {
     }
 
     const pool = market.payoutMode === 'pool';
+    const free = isFree(market);
     let status = pool ? customStatusLine(market) : fixedStatusLine(market);
     if (market.status === 'pending') {
         const involved = await involvedIds(market);
         status += ` • ✅ ${market.proposal.agreed.length}/${involved.length} agree`;
     }
     const opener = market.creatorId ? `Opened by <@${market.creatorId}>\n` : '';
-    const howItPays = pool ? poolRuleText() : 'Fixed odds: a win pays your stake × the odds, plus your stake back.';
+    const howItPays = pool ? poolRuleText()
+        : free ? 'Free pick: call it right for the bonus shown, miss and lose nothing. Want more? Add a wager at the odds shown.'
+            : 'Fixed odds: a win pays your stake × the odds, plus your stake back.';
     const stakeOn = value => bets.filter(b => b.choice === value).reduce((sum, b) => sum + b.wager, 0);
     const pot = bets.reduce((sum, b) => sum + b.wager, 0);
 
@@ -789,7 +840,9 @@ async function marketCardPayload(market, note = null) {
         .addFields(market.options.map(option => {
             const onSide = bets.filter(b => b.choice === option.value);
             const total = stakeOn(option.value);
-            const name = pool ? option.label : `${option.label} · ${option.multiplier}:1`;
+            const name = pool ? option.label
+                : free ? `${option.label} · +${option.reward} free · wagers ${option.multiplier}:1`
+                    : `${option.label} · ${option.multiplier}:1`;
             // Pools: what this side would take home between them if it won, as things stand
             const wins = pool && total > 0 ? ` · wins ${poolPayout(total, pot - total).toLocaleString('en-US')} if right` : '';
             return { name: truncate(name, 256), value: `${formatCoins(total)}${wins}\n${bettorList(onSide)}`, inline: true };
@@ -842,8 +895,39 @@ async function sweepCustomMarket(client, market, now) {
     }
 }
 
+/**
+ * Archive and lock the threads of bets settled at least closeThreadAfterMinutes ago. Looks back a
+ * day so a restart or a slow tick doesn't skip any; threads already archived are left alone.
+ * updatedAt is when it settled: nothing touches a finished market after that.
+ */
+async function closeSettledThreads(client, now) {
+    const closeAfter = betting.closeThreadAfterMinutes * 60 * 1000;
+    const finished = await BetMarket.findAll({
+        where: {
+            status: { [Op.in]: ['settled', 'void'] },
+            messageId: { [Op.ne]: null },
+            updatedAt: { [Op.lte]: new Date(now - closeAfter), [Op.gt]: new Date(now - closeAfter - DAY_MS) },
+        },
+    });
+
+    for (const market of finished) {
+        // A card's thread shares its id
+        const thread = await client.channels.fetch(market.messageId).catch(() => null);
+        if (!thread?.isThread() || thread.archived) continue;
+        try {
+            // Lock first: an archived thread can't be edited without reopening it
+            await thread.setLocked(true, 'Bet settled');
+            await thread.setArchived(true, 'Bet settled');
+        }
+        catch (error) {
+            console.error(`Could not close the thread for bet #${market.id}:`, error.message);
+        }
+    }
+}
+
 async function sweepMarkets(client) {
     const now = new Date();
+    await closeSettledThreads(client, now);
     const due = await BetMarket.findAll({
         where: {
             status: { [Op.in]: ACTIVE_STATUSES },
@@ -864,7 +948,7 @@ async function sweepMarkets(client) {
 
         // A deth toot window that ran out means they stayed clean; anything else just never happened
         if (market.type === 'dethtoot') await settleMarketNow(client, market, 'no', '🧘 24 hours, no toot.');
-        else await settleMarketNow(client, market, 'void', '⏳ It never happened today, so everyone was refunded.');
+        else await settleMarketNow(client, market, 'void', '⏳ It never happened today, so the picks don\'t count and any wagers were refunded.');
     }
 }
 
@@ -895,6 +979,7 @@ async function listOpenMarkets(viewerId) {
 
 module.exports = {
     isOpen,
+    isFree,
     optionLabel,
     oddsFor,
     smoothedProbability,
@@ -906,6 +991,7 @@ module.exports = {
     showMarket,
     postInThread,
     endOfToday,
+    priceScoreMarket,
     openScoreMarket,
     settleScoreMarket,
     openDethTootMarket,

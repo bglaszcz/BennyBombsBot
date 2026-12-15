@@ -56,7 +56,7 @@ function describeCommands(client) {
 function describeEconomy() {
     const { economy, betting } = settings;
     const shopItems = Object.entries(ITEMS).map(([key, item]) => `${key} ${item.price}`).join(', ');
-    return `${economy.name} ${economy.emoji}: server-only play money with no real-world value (no cashing out, gift cards, or trades outside the bot). Start with ${economy.startingBalance}; earn by chatting (${economy.chatMin}-${economy.chatMax}/msg, once a minute), leveling up (+${economy.levelUpBonus}), posting Wordle/MapTap scores (+${economy.scorePostBonus}). Spend in /shop (${shopItems}), on bets (${betting.minWager}-${betting.maxWager}), /award tips, and Small Claims court fees.`;
+    return `${economy.name} ${economy.emoji}: server-only play money with no real-world value (no cashing out, gift cards, or trades outside the bot). Start with ${economy.startingBalance}; earn by chatting (${economy.chatMin}-${economy.chatMax}/msg, once a minute), leveling up (+${economy.levelUpBonus}), posting Wordle/MapTap scores (+${economy.scorePostBonus}). Spend in /shop (${shopItems}), on bets (${betting.minWager}-${betting.maxWager}; Wordle/MapTap over/unders are free daily picks that pay ~${betting.scorePickReward} if right, with an optional wager on top at fixed odds), /award tips, and Small Claims court fees.`;
 }
 
 // Words that suggest someone's asking about the bot's features rather than just chatting

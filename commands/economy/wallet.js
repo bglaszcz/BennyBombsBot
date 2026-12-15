@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
 const { getBalance, getRichest, formatCoins } = require('../../services/economy');
-const { getOpenBets, optionLabel } = require('../../services/bets');
+const { getOpenBets, optionLabel, isFree } = require('../../services/bets');
 const { economy } = require('../../config/settings');
 const { getNickname } = require('../../utils/getNickname');
 
@@ -43,7 +43,7 @@ module.exports = {
 			embed.addFields({
 				name: '🎲 Open bets',
 				value: openBets.slice(0, 10)
-					.map(({ bet, market }) => `• ${formatCoins(bet.wager)} on **${optionLabel(market, bet.choice)}** — ${market.question}`)
+					.map(({ bet, market }) => `• ${isFree(market) && !bet.wager ? 'Free pick' : formatCoins(bet.wager)} on **${optionLabel(market, bet.choice)}** — ${market.question}`)
 					.join('\n'),
 			});
 		}
@@ -65,7 +65,7 @@ module.exports = {
 		if (secretBets.length > 0 && target.id === interaction.user.id) {
 			await interaction.followUp({
 				content: '🤫 **Your secret deth toot bets**\n' + secretBets
-					.map(({ bet, market }) => `• ${formatCoins(bet.wager)} on **${optionLabel(market, bet.choice)}** — ${market.question}`)
+					.map(({ bet, market }) => `• ${isFree(market) && !bet.wager ? 'Free pick' : formatCoins(bet.wager)} on **${optionLabel(market, bet.choice)}** — ${market.question}`)
 					.join('\n'),
 				flags: MessageFlags.Ephemeral,
 			});

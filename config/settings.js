@@ -92,11 +92,19 @@ module.exports = {
             maptap: 0.8,
             dethtoot: 0.9,
         },
+        // Wordle/MapTap over/unders: every pick is free and a right one earns this bonus (a wrong one
+        // costs nothing); anyone can also add a wager on top at the fixed odds. An even line pays
+        // `scorePickReward`; the less likely side pays more (up to 2×) and the likelier side less, so
+        // both sides are worth the same on average (at most half of it a pick). With ~4 Wordle + ~2
+        // MapTap players a day, a daily picker averages ~10-15 free — about half a regular's chat income.
+        scorePickReward: 5,
         // GAC odds come from the categories of the last N excuses
         gacOddsSample: 100,
         // Over/under lines are the median of a player's last N games
         lineSampleGames: 30,
         lineMinGames: 5,
+        // A settled bet's thread is archived and locked this long after the result (checked every 5-minute tick)
+        closeThreadAfterMinutes: 30,
         // Custom bets: once someone calls the result, others in the bet have this long to dispute it
         disputeWindowHours: 12,
         // Custom bets: the creator is pinged to settle when the settle time hits, then again this often

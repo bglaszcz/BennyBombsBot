@@ -16,16 +16,55 @@ const OUTCOMES = ['yes', 'no', 'void'];
 const HOUR_MS = 60 * 60 * 1000;
 const ephemeral = { flags: MessageFlags.Ephemeral };
 
+const SCORE_TYPES = ['wordle', 'maptap'];
+const SCORE_SIDES = ['over', 'under'];
+
+function addWager(sub, required, description) {
+	return sub.addIntegerOption(option => option
+		.setName('wager')
+		.setDescription(description)
+		.setMinValue(betting.minWager)
+		.setMaxValue(betting.maxWager)
+		.setRequired(required));
+}
+
 function addPlayerAndWager(sub, sides) {
-	return sub
+	return addWager(sub
 		.addUserOption(option => option.setName('player').setDescription('Who you\'re betting on').setRequired(true))
-		.addStringOption(option => option.setName('side').setDescription('Your pick').setRequired(true).addChoices(...sides))
-		.addIntegerOption(option => option
-			.setName('wager')
-			.setDescription('Bomb Bucks to wager')
-			.setMinValue(betting.minWager)
-			.setMaxValue(betting.maxWager)
-			.setRequired(true));
+		.addStringOption(option => option.setName('side').setDescription('Your pick').setRequired(true).addChoices(...sides)),
+	true, 'Bomb Bucks to wager');
+}
+
+/** Wordle/MapTap: the side list fills in with the player's line and odds once they're picked */
+function addScorePick(sub) {
+	return addWager(sub
+		.addUserOption(option => option.setName('player').setDescription('Who you\'re picking on').setRequired(true))
+		.addStringOption(option => option
+			.setName('side')
+			.setDescription('Over or under (pick the player first to see their line and odds)')
+			.setRequired(true)
+			.setAutocomplete(true)),
+	false, 'Optional: Bomb Bucks to bet on top of the free pick, at the odds shown');
+}
+
+/** "Under 3.5 (sharp) — free +5 · wagers pay 0.9:1" choices for /bet wordle|maptap side */
+async function scoreSideChoices(interaction, type) {
+	const fallback = SCORE_SIDES.map(value => ({ name: `${value[0].toUpperCase()}${value.slice(1)}`, value }));
+	const playerId = interaction.options.get('player')?.value;
+	if (!playerId || playerId === interaction.user.id) return fallback;
+
+	const player = await interaction.client.users.fetch(playerId).catch(() => null);
+	if (!player || player.bot) return fallback;
+	const priced = await bets.priceScoreMarket(type, player);
+	if (priced.error) return fallback.map(c => ({ ...c, name: `${c.name} — ${priced.error}`.slice(0, 100) }));
+
+	const options = priced.market?.options ?? priced.options;
+	return options.map(option => ({
+		name: (option.reward === undefined
+			? `${option.label} — ${oddsText(option)}`
+			: `${option.label} — free +${option.reward} · wagers ${oddsText(option)}`).slice(0, 100),
+		value: option.value,
+	}));
 }
 
 /** "pays 1:1" style description of a fixed-odds option */
@@ -41,7 +80,13 @@ function isAdmin(interaction) {
 async function betOnPlayer(interaction, type) {
 	const player = interaction.options.getUser('player');
 	const choice = interaction.options.getString('side');
-	const wager = interaction.options.getInteger('wager');
+	// Wordle/MapTap picks are free; the wager is an optional extra
+	const wager = interaction.options.getInteger('wager') ?? 0;
+
+	// The side box autocompletes, so people can type anything
+	if (SCORE_TYPES.includes(type) && !SCORE_SIDES.includes(choice)) {
+		return interaction.reply({ content: 'Pick **over** or **under** from the list. 👆', ...ephemeral });
+	}
 
 	if (player.bot) return interaction.reply({ content: 'Bots don\'t play. Or toot. 🤖', ...ephemeral });
 	// You control your own score and your own toots
@@ -81,6 +126,15 @@ async function betOnPlayer(interaction, type) {
 
 /** Show a bet on its card, log it in the thread, and confirm privately with a link there */
 async function confirmBet(interaction, market, option, wager, result) {
+	if (bets.isFree(market)) {
+		const stake = wager ? ` and bet ${formatCoins(wager)} (${oddsText(option)})` : '';
+		const post = await bets.logBet(interaction.client, market, interaction.user,
+			`🎯 ${interaction.user} ${result.changed ? 'switched their pick to' : 'picked'} **${option.label}**${stake} · +${option.reward} free if right`);
+		return interaction.editReply(
+			`🎯 You ${result.changed ? 'switched to' : 'picked'} **${option.label}**${stake} · +${formatCoins(option.reward)} free if you're right${post ? ` — ${post.url}` : ''}\n` +
+			`-# Balance: ${formatCoins(result.balance)}`,
+		);
+	}
 	const odds = market.payoutMode === 'pool' ? '' : ` (${oddsText(option)})`;
 	const post = await bets.logBet(interaction.client, market, interaction.user,
 		`🎲 ${interaction.user} ${result.changed ? 'changed their bet to' : 'bet'} ${formatCoins(wager)} on **${option.label}**${odds}`);
@@ -422,28 +476,35 @@ async function handleBetPick(interaction) {
 	if (market.subjectUserId === interaction.user.id) {
 		return interaction.reply({ content: 'No betting on yourself — that\'s match fixing. 🚔', ...ephemeral });
 	}
+	// Free picks: the wager is optional, and the popup says what it pays
+	const free = bets.isFree(market);
+	const option = market.options.find(o => o.value === choice);
+	const input = new TextInputBuilder()
+		.setCustomId('wager')
+		.setLabel(free
+			? `Add a wager? Blank = free pick. ${oddsText(option)}`.slice(0, 45)
+			: `Wager (${betting.minWager}-${betting.maxWager} Bomb Bucks)`)
+		.setStyle(TextInputStyle.Short)
+		.setRequired(!free)
+		.setMaxLength(5);
+	if (free) input.setPlaceholder(`${betting.minWager}-${betting.maxWager}, or leave blank`);
 	const modal = new ModalBuilder()
 		.setCustomId(`bet-wager:${marketId}:${choice}`)
-		.setTitle(`Bet ${bets.optionLabel(market, choice)}`.slice(0, 45))
-		.addComponents(new ActionRowBuilder().addComponents(
-			new TextInputBuilder()
-				.setCustomId('wager')
-				.setLabel(`Wager (${betting.minWager}-${betting.maxWager} Bomb Bucks)`)
-				.setStyle(TextInputStyle.Short)
-				.setRequired(true)
-				.setMaxLength(5),
-		));
+		.setTitle(`${free ? 'Pick' : 'Bet'} ${bets.optionLabel(market, choice)}`.slice(0, 45))
+		.addComponents(new ActionRowBuilder().addComponents(input));
 	await interaction.showModal(modal);
 }
 
 /** "bet-wager:<marketId>:<choice>" modal submit */
 async function handleBetWager(interaction) {
 	const [, marketId, choice] = interaction.customId.split(':');
-	const wager = Number.parseInt(interaction.fields.getTextInputValue('wager'), 10);
-	if (!Number.isInteger(wager)) return interaction.reply({ content: 'That\'s not a number. 🤨', ...ephemeral });
-
 	const market = await BetMarket.findByPk(marketId);
 	if (!market) return interaction.reply({ content: 'That bet doesn\'t exist anymore.', ...ephemeral });
+
+	const typed = interaction.fields.getTextInputValue('wager').trim();
+	// A blank wager on a free-pick market is just the free pick
+	const wager = typed === '' && bets.isFree(market) ? 0 : Number.parseInt(typed, 10);
+	if (!Number.isInteger(wager)) return interaction.reply({ content: 'That\'s not a number. 🤨', ...ephemeral });
 
 	await interaction.deferReply(ephemeral);
 	const result = await bets.placeBet(market, interaction.user, choice, wager);
@@ -456,14 +517,12 @@ module.exports = {
 	data: new SlashCommandBuilder()
 		.setName('bet')
 		.setDescription('Bet Bomb Bucks on your friends')
-		.addSubcommand(sub => addPlayerAndWager(sub
+		.addSubcommand(sub => addScorePick(sub
 			.setName('wordle')
-			.setDescription('Over/under on someone\'s Wordle today (line and odds set from their recent games)'),
-		[{ name: 'Under (fewer guesses)', value: 'under' }, { name: 'Over (more guesses or fail)', value: 'over' }]))
-		.addSubcommand(sub => addPlayerAndWager(sub
+			.setDescription('Free over/under pick on someone\'s Wordle today, with an optional wager on top')))
+		.addSubcommand(sub => addScorePick(sub
 			.setName('maptap')
-			.setDescription('Over/under on someone\'s MapTap score today (line and odds set from their recent games)'),
-		[{ name: 'Over', value: 'over' }, { name: 'Under', value: 'under' }]))
+			.setDescription('Free over/under pick on someone\'s MapTap today, with an optional wager on top')))
 		.addSubcommand(sub => addPlayerAndWager(sub
 			.setName('dethtoot')
 			.setDescription('Secret bet: will they deth toot in the next 24h? Only you see it until it settles'),
@@ -554,6 +613,13 @@ module.exports = {
 
 	/** /bet settle outcome: show the chosen market's own side names */
 	async autocomplete(interaction) {
+		const subcommand = interaction.options.getSubcommand();
+		if (SCORE_TYPES.includes(subcommand)) {
+			const typed = interaction.options.getFocused().toLowerCase();
+			const choices = await scoreSideChoices(interaction, subcommand);
+			return interaction.respond(choices.filter(c => c.name.toLowerCase().includes(typed)));
+		}
+
 		const marketId = interaction.options.get('market')?.value;
 		const market = Number.isInteger(marketId) ? await BetMarket.findByPk(marketId) : null;
 		const choices = [
