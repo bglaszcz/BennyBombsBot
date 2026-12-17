@@ -1,8 +1,11 @@
-const { SlashCommandBuilder } = require('discord.js');
+const { SlashCommandBuilder, MessageFlags } = require('discord.js');
 const { DoesRynBill, sequelize } = require('../../models');
 const { adjustCoins, formatCoins } = require('../../services/economy');
+const { channels } = require('../../config/settings');
 
 const DENIAL_DELETE_MS = 10 * 60 * 1000;
+// In main chat, denials are private; every this-many attempts on a bill gets a public post instead
+const MILESTONE_EVERY = 25;
 
 /** The bill everyone is trying to submit; isNew means nobody has attempted it yet */
 async function getCurrentBill() {
@@ -34,7 +37,8 @@ module.exports = {
             .setRequired(true)),
     async execute(interaction) {
         const guess = interaction.options.getInteger('guess');
-        const billHours = Math.round(Math.random() * 100) / 10;
+        // 0.1-10 hours: never 0, so a winning bill always pays something
+        const billHours = Math.max(0.1, Math.round(Math.random() * 100) / 10);
         const rando = Math.floor(Math.random() * 100) + 1;
         const billed = guess === rando;
         const { username } = interaction.user;
@@ -42,7 +46,7 @@ module.exports = {
         const { billNumber, isNew } = await getCurrentBill();
 
         // Save the attempt (and pay out on a win) in one transaction
-        const { attempts, hours, payout } = await sequelize.transaction(async t => {
+        const { attempts, hours, payout, billTotal } = await sequelize.transaction(async t => {
             const attempter = isNew ? null : await DoesRynBill.findOne({
                 where: { username, billed: false, bill_number: billNumber },
                 transaction: t,
@@ -59,24 +63,39 @@ module.exports = {
             }
 
             let winnings = 0;
+            let total = 0;
             if (billed) {
-                winnings = Math.round(newHours * newAttempts);
+                // Only the bill that went through counts, times how many tries it took
+                winnings = Math.max(1, Math.round(billHours * newAttempts));
                 await adjustCoins(interaction.user, winnings, t);
+                // Everyone's submissions on this bill, the winner's included
+                total = Number(await DoesRynBill.sum('attempts', { where: { bill_number: billNumber }, transaction: t })) || newAttempts;
             }
-            return { attempts: newAttempts, hours: newHours, payout: winnings };
+            return { attempts: newAttempts, hours: newHours, payout: winnings, billTotal: total };
         });
 
         if (billed) {
             return interaction.reply(
-                `ryn did a bill! ${username} submitted ${attempts} bills for ${hours} hours on his behalf `
-                + `and earned ${formatCoins(payout)}. 🧾✅`,
+                `ryn did a bill! ${username} submitted ${attempts} bills on his behalf, `
+                + `got one through for ${billHours} hours and earned ${formatCoins(payout)}. 🧾✅\n`
+                + `That's bill #${billNumber} approved, after ${billTotal} submissions from everyone.`,
             );
         }
 
-        const response = await interaction.reply({
-            content: `ryn submitted a bill for ${billHours} hours and was denied. ${username} has tried to submit ${attempts} bills for him. (${rando})`,
-            withResponse: true,
-        });
+        const content = `ryn submitted a bill for ${billHours} hours and was denied. ${username} has tried to submit ${attempts} bills for him. (${rando})`;
+
+        // Main chat is for conversation: keep the grind private, but announce every milestone
+        if (interaction.channelId === channels.mainChat) {
+            if (attempts % MILESTONE_EVERY === 0) {
+                return interaction.reply(
+                    `🧾 ${username} has submitted ${attempts} bills for ryn (${hours} hours) and he still won't bill. `
+                    + `If the next one lands it pays its hours × ${attempts + 1}.`,
+                );
+            }
+            return interaction.reply({ content, flags: MessageFlags.Ephemeral });
+        }
+
+        const response = await interaction.reply({ content, withResponse: true });
         setTimeout(() => response.resource.message.delete().catch(() => null), DENIAL_DELETE_MS);
     },
 };

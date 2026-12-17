@@ -58,11 +58,11 @@ async function buyRenameItem(interaction) {
 	if (result.alias) {
 		await postToMainChat(interaction, {
 			content: `👑 ${interaction.user} paid ${formatCoins(ITEMS.rename.price)} to rename **${before}** → **${nickname}** for ${shop.renameFriendHours} hours.\n` +
-				`-# Discord protects the server owner's nickname, so I'm enforcing this one myself: ${member} is **${nickname}** to me now. ` +
+				`-# Discord won't let me touch their real nickname, so I'm enforcing this one myself: ${member} is **${nickname}** to me now. ` +
 				`End it early with \`/buy name-back\` for ${formatCoins(ITEMS['name-back'].price)}.`,
 			allowedMentions: { users: [member.id] },
 		});
-		return interaction.editReply(`👑 Done. Discord won't let me touch the owner's real nickname, so I'll call them **${nickname}** everywhere for the next ${shop.renameFriendHours} hours.\n-# Balance: ${formatCoins(result.balance)}`);
+		return interaction.editReply(`👑 Done. Discord won't let me touch their real nickname, so I'll call them **${nickname}** everywhere for the next ${shop.renameFriendHours} hours.\n-# Balance: ${formatCoins(result.balance)}`);
 	}
 
 	await postToMainChat(interaction, {

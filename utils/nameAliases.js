@@ -1,8 +1,8 @@
 /**
  * Names the bot calls people by instead of their stored nickname.
  *
- * Used for shop renames Discord won't allow (the server owner's nickname can't be
- * changed by any bot), so the rename lives inside the bot instead. In memory only:
+ * Used for shop renames Discord won't allow (the server owner, or anyone whose role is above the bot's, can't be
+ * renamed by the bot), so the rename lives inside the bot instead. In memory only:
  * services/shop.js rebuilds it from BotState on every rename-enforcer tick.
  */
 

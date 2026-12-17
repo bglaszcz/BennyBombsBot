@@ -143,13 +143,14 @@ function buyRiggedExcuse(discordUser, theme) {
 // The bot can't watch nickname changes (no GuildMembers intent), so the recurring job
 // puts the bought name back if the victim changes it, and restores their old one at expiry.
 //
-// Discord never lets a bot change the server owner's nickname, so renaming the owner
-// is an "alias" rename instead: their Discord name stays, but the bot calls them by
-// the bought name everywhere (getNickname, chat prompts) until it runs out.
+// Discord won't let a bot change the nickname of the server owner or anyone whose top
+// role is above the bot's, so renaming them is an "alias" rename instead: their Discord
+// name stays, but the bot calls them by the bought name everywhere (getNickname, chat
+// prompts) until it runs out.
 // ---------------------------------------------------------------------------
 
 /** @param {import('discord.js').GuildMember} member */
-const isAliasOnly = member => member.id === member.guild.ownerId;
+const isAliasOnly = member => member.id === member.guild.ownerId || !member.manageable;
 
 /**
  * Why the bot can't rename this person, or null if it can.
@@ -158,8 +159,6 @@ const isAliasOnly = member => member.id === member.guild.ownerId;
 function renameBlocker(member, buyerId) {
     if (member.user.bot) return 'Bots are off limits. Rename me with `/buy nickname` instead. 🤖';
     if (member.id === buyerId) return 'Renaming yourself is free — just do it in Discord. 🙄';
-    if (isAliasOnly(member)) return null;
-    if (!member.manageable) return 'Their role is above mine, so I can\'t touch their nickname. 🛡️';
     return null;
 }
 
@@ -197,7 +196,7 @@ function describeAlias(userId) {
     const hoursLeft = Math.max(1, Math.round((entry.expiresAt - Date.now()) / HOUR_MS));
     return `
 Name you MUST call this person right now: "${entry.alias}".
-${buyer} paid Bomb Bucks in the shop to rename them (about ${hoursLeft}h left). Discord won't let bots change the server owner's real nickname,
+${buyer} paid Bomb Bucks in the shop to rename them (about ${hoursLeft}h left). Discord won't let you change their real nickname,
 so you're enforcing it yourself: call them "${entry.alias}" every time, and enjoy it. If they object, they can pay to end it with /buy name-back.
 `;
 }
@@ -230,7 +229,7 @@ async function buyNameBack(member) {
 async function enforceRenames(client) {
     const rows = await BotState.findAll({ where: { key: { [Op.startsWith]: RENAME_PREFIX } } });
 
-    // Alias renames (the server owner) live in memory only, so this also rebuilds them after a restart
+    // Alias renames (owner / roles above the bot) live in memory only, so this also rebuilds them after a restart
     const nicknameRows = [];
     for (const row of rows) {
         const userId = row.key.slice(RENAME_PREFIX.length);
