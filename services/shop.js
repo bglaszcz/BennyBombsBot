@@ -30,7 +30,7 @@ const ITEMS = {
     rig: {
         name: '🕵️ Rig the next GAC excuse',
         price: prices.rigExcuse,
-        description: 'Secretly decide what Lucas\'s next excuse is about. Insider trading encouraged.',
+        description: 'Secretly decide what Lucas\'s next excuse is about.',
     },
     rename: {
         name: '🏷️ Rename a friend',

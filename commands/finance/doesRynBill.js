@@ -1,9 +1,9 @@
 const { SlashCommandBuilder, MessageFlags } = require('discord.js');
-const { DoesRynBill, sequelize } = require('../../models');
+const { DoesRynBill, DoesRynBillAttempt, sequelize } = require('../../models');
 const { adjustCoins, formatCoins } = require('../../services/economy');
 const { channels } = require('../../config/settings');
 
-const DENIAL_DELETE_MS = 10 * 60 * 1000;
+const DENIAL_DELETE_MS = 10 * 1000;
 // In main chat, denials are private; every this-many attempts on a bill gets a public post instead
 const MILESTONE_EVERY = 25;
 
@@ -62,6 +62,16 @@ module.exports = {
                 await DoesRynBill.create({ username, attempts: newAttempts, hours: newHours, bill_number: billNumber, billed }, { transaction: t });
             }
 
+            await DoesRynBillAttempt.create({
+                user_id: interaction.user.id,
+                username,
+                bill_number: billNumber,
+                guess,
+                rolled: rando,
+                hours: billHours,
+                billed,
+            }, { transaction: t });
+
             let winnings = 0;
             let total = 0;
             if (billed) {
@@ -92,10 +102,11 @@ module.exports = {
                     + `If the next one lands it pays its hours × ${attempts + 1}.`,
                 );
             }
-            return interaction.reply({ content, flags: MessageFlags.Ephemeral });
+            await interaction.reply({ content, flags: MessageFlags.Ephemeral });
         }
-
-        const response = await interaction.reply({ content, withResponse: true });
-        setTimeout(() => response.resource.message.delete().catch(() => null), DENIAL_DELETE_MS);
+        else {
+            await interaction.reply(content);
+        }
+        setTimeout(() => interaction.deleteReply().catch(() => null), DENIAL_DELETE_MS);
     },
 };

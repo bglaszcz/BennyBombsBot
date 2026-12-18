@@ -15,6 +15,7 @@ const models = {
     DethToot: require('./DethToot')(sequelize, DataTypes),
     DethTootLog: require('./DethTootLog')(sequelize, DataTypes),
     DoesRynBill: require('./DoesRynBill')(sequelize, DataTypes),
+    DoesRynBillAttempt: require('./DoesRynBillAttempt')(sequelize, DataTypes),
     GACMessage: require('./GACMessage')(sequelize, DataTypes),
     GMCMessage: require('./GMCMessage')(sequelize, DataTypes),
     LevelUpMessage: require('./LevelUpMessage')(sequelize, DataTypes),

@@ -29,7 +29,7 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.TEXT,
       allowNull: false,
     },
-    // Betting category (services/gacBets CATEGORIES), classified when the excuse is posted
+    // Category from the old GAC betting feature (removed); only set on older rows
     category: {
       type: DataTypes.STRING,
       allowNull: true,

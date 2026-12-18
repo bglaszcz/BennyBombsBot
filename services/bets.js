@@ -744,7 +744,6 @@ function customStatusLine(market) {
 /** How an automatic market settles, for its card */
 function fixedStatusLine(market) {
     const closes = `betting closes <t:${Math.floor(market.closesAt.getTime() / 1000)}:R>`;
-    if (market.type === 'gac') return `Settles when someone runs /gac • ${closes}`;
     if (market.subjectUserId) return `Settles when <@${market.subjectUserId}> posts today's score • ${closes}`;
     return closes[0].toUpperCase() + closes.slice(1);
 }

@@ -87,7 +87,6 @@ module.exports = {
         // Odds are priced from history, then scaled by these (below 1 = house edge).
         // MapTap is lower because there's little history yet — revisit once there are ~1,000 games.
         payoutRates: {
-            gac: 0.9,
             wordle: 0.9,
             maptap: 0.8,
             dethtoot: 0.9,
@@ -98,8 +97,6 @@ module.exports = {
         // both sides are worth the same on average (at most half of it a pick). With ~4 Wordle + ~2
         // MapTap players a day, a daily picker averages ~10-15 free — about half a regular's chat income.
         scorePickReward: 5,
-        // GAC odds come from the categories of the last N excuses
-        gacOddsSample: 100,
         // Over/under lines are the median of a player's last N games
         lineSampleGames: 30,
         lineMinGames: 5,

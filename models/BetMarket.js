@@ -4,7 +4,7 @@
  */
 module.exports = (sequelize, DataTypes) => {
     return sequelize.define('BetMarket', {
-        // gac | wordle | maptap | dethtoot | custom
+        // wordle | maptap | dethtoot | custom
         type: {
             type: DataTypes.STRING,
             allowNull: false,

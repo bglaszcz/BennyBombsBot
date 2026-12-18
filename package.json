@@ -10,7 +10,8 @@
     "deploy:delete": "node deploy-commands.js --delete",
     "db:sync": "node scripts/db-sync.js",
     "lint": "eslint .",
-    "memory:seed": "node scripts/seed-user-memories.js"
+    "memory:seed": "node scripts/seed-user-memories.js",
+    "ryn:gaps": "node scripts/ryn-attempt-gaps.js"
   },
   "author": "",
   "license": "ISC",

@@ -20,8 +20,7 @@ A Discord bot built with discord.js v14 for server games, memes, AI chat, Wordle
 |----------|---------|-------------|
 | **Games** | `/gmc` | Good Morning Crypto game |
 | | `/gmcstats` | GMC stats and leaderboard |
-| | `/gac` | Generate a Lucas excuse (settles bets) |
-| | `/gacbet` | Bet XP on what Lucas's excuse will be about |
+| | `/gac` | Generate a Lucas excuse (riffs on recent chat) |
 | | `/slot` | Slot machine game |
 | | `/bootjaf` | Count the times we boot jaf |
 | | `/bootjafboard` | Boot Jaf leaderboard |
@@ -162,6 +161,8 @@ npm run deploy:delete   # Remove all deployed commands
 npm run db:sync         # Apply model column changes to the database (sync with alter)
 npm run lint            # ESLint
 ```
+
+Every other script and maintenance process is in [RUNBOOK.md](RUNBOOK.md).
 
 ## License
 
